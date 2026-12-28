@@ -101,8 +101,13 @@ export function createStandaloneApplication({
           // The Cockpit's cab view for buses, trams, trains and ferries.
           cockpitSubjects: [
             ...(context.services?.cockpitSubjects ?? []),
-            createTransitCabView(() =>
-              catalog?.layers?.find((layer) => layer.id === 'transit'),
+            createTransitCabView(
+              () => catalog?.layers?.find((layer) => layer.id === 'transit'),
+              {
+                // The simulated cars are kept away from the cab.
+                trafficLayer: () =>
+                  catalog?.layers?.find((layer) => layer.id === 'traffic'),
+              },
             ),
           ],
         },

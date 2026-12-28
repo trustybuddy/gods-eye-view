@@ -104,6 +104,23 @@ export function createAnimation({ state: layerState, services, parts }) {
   let paceReadMs = -Infinity;
   const sampleEnd = { x: 0, y: 0, z: 0 };
 
+  /**
+   * Whether a dot is inside the quiet zone (setQuietZone, index.js): a
+   * sphere around a first-person view, inside which the simulated cars are
+   * not drawn. Their invented lanes pass from above and not from a driver's
+   * seat. A dot keeps moving while hidden, so it is in the right place when
+   * it leaves.
+   */
+  function inQuietZone(dot) {
+    const zone = layerState._quietZone;
+    if (!zone) return false;
+    const pos = dot.point.pos;
+    const dx = pos.x - zone.x;
+    const dy = pos.y - zone.y;
+    const dz = pos.z - zone.z;
+    return dx * dx + dy * dy + dz * dz < zone.radiusSq;
+  }
+
   function dotLateralOffset(dot) {
     const scale = layerState._laneScale || 1;
     return dot.direction * laneOffsetForRoad(dot.road, dot.lane || 0, scale);
@@ -268,7 +285,7 @@ export function createAnimation({ state: layerState, services, parts }) {
     icon.scale = scale;
     icon.alpha = fade;
     icon.color = dot.point.color;
-    icon.show = !hidden && fade > 0;
+    icon.show = !hidden && fade > 0 && dot.quiet !== true;
     if (isVehicle) {
       icon.scaleByDistance =
         vehicleSpec.scaleByDistance || VEHICLE_SCALE_BY_DISTANCE;
@@ -725,8 +742,18 @@ export function createAnimation({ state: layerState, services, parts }) {
             (dot.fadeWakeMs > 0 && now >= dot.fadeWakeMs);
           if (!dot.dirty && !roadMoved && !fading && now < dot.nextEventMs) {
             if (dot.point.show !== false) syncDotPosition(dot, now);
+            // Crossing the quiet zone's edge is the one change a dot that is
+            // otherwise left to the GPU has to be drawn again for.
+            if (
+              (layerState._quietZone || dot.quiet) &&
+              inQuietZone(dot) !== (dot.quiet === true)
+            ) {
+              dot.quiet = !dot.quiet;
+              frameItems.push(stepGpuDot(dot, now));
+            }
             continue;
           }
+          dot.quiet = inQuietZone(dot);
           frameItems.push(stepGpuDot(dot, now));
         }
         if (frameItems.length)
@@ -774,6 +801,7 @@ export function createAnimation({ state: layerState, services, parts }) {
           dotLateralOffset(dot),
           dot.point.pos,
         );
+        if (inQuietZone(dot)) dot.point.pixelSize = 0;
       }
       flushDots();
     }

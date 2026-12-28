@@ -78,14 +78,27 @@ export function cabViewTitle(vehicle) {
     : route;
 }
 
+/** Whether the layer is moving the vehicle now (its word for it). */
+const enRoute = (vehicle) => vehicle?.motion?.word === 'EN ROUTE';
+
+/**
+ * How fast the vehicle is going as the view shows it. The layer plays a
+ * vehicle back a little behind its reports, so the speed of the stretch it
+ * is drawing is the one that agrees with the picture; a report's own speed
+ * may be a minute newer, or older. Stopped or waiting, it is not moving.
+ */
 function speedOf(vehicle) {
   const motion = vehicle.motion ?? {};
-  if (Number.isFinite(motion.reportedSpeedMps))
-    return { mps: motion.reportedSpeedMps, tag: '' };
+  if (!enRoute(vehicle)) return { mps: motion.word ? 0 : null, tag: '' };
   if (Number.isFinite(motion.derivedSpeedMps))
     return { mps: motion.derivedSpeedMps, tag: 'EST' };
+  if (Number.isFinite(motion.reportedSpeedMps))
+    return { mps: motion.reportedSpeedMps, tag: '' };
   return { mps: null, tag: '' };
 }
+
+/** Simulated cars are kept this far from the cab (m). */
+export const CAB_VIEW_QUIET_RADIUS_M = 250;
 
 function ageText(vehicle) {
   if (estimated(vehicle)) return 'Estimated from predictions';
@@ -101,11 +114,16 @@ function ageText(vehicle) {
  * The frame the camera is placed from, or null when the vehicle has gone.
  * @param {object|null} vehicle A Transit layer snapshot.
  */
-export function cabViewFrame(vehicle) {
+export function cabViewFrame(vehicle, heldHeading = null) {
   if (!vehicle?.position) return null;
   const motion = vehicle.motion ?? {};
+  // The way it is travelling as drawn, which follows its street; a vehicle
+  // standing still keeps the way it was facing (`heldHeading`), since many
+  // feeds report north for one that is not moving.
+  const moving =
+    motion.segmentCourseDeg ?? motion.courseDeg ?? motion.reportedBearingDeg;
   const heading =
-    motion.courseDeg ?? motion.segmentCourseDeg ?? motion.reportedBearingDeg;
+    !enRoute(vehicle) && Number.isFinite(heldHeading) ? heldHeading : moving;
   const eye = EYE[vehicle.mode] ?? DEFAULT_EYE;
   return {
     id: vehicle.key,
@@ -198,12 +216,31 @@ export function cabViewHud(vehicle) {
  *   when needed: it is made after the controls that register this provider.
  * @returns {object} A Cockpit subject provider.
  */
-export function createTransitCabView(transitLayer) {
-  const layer = () => {
+export function createTransitCabView(transitLayer, { trafficLayer } = {}) {
+  const read = (source) => {
     try {
-      return transitLayer() ?? null;
+      return source?.() ?? null;
     } catch {
       return null;
+    }
+  };
+  const layer = () => read(transitLayer);
+  /** The way the held vehicle last faced while it was moving. */
+  let heldHeading = null;
+  /** Keep the simulated cars away from the cab, or let them back (null). */
+  const quiet = (frame) => {
+    try {
+      read(trafficLayer)?.setQuietZone?.(
+        frame
+          ? {
+              latitude: frame.latitude,
+              longitude: frame.longitude,
+              radiusM: CAB_VIEW_QUIET_RADIUS_M,
+            }
+          : null,
+      );
+    } catch {
+      // The traffic layer's own trouble never ends a cab view.
     }
   };
   const faceOf = (vehicle) => ({
@@ -238,15 +275,23 @@ export function createTransitCabView(transitLayer) {
       return Boolean(vehicle && vehicle.key === candidate?.id);
     },
     hold(id) {
+      heldHeading = null;
       return layer()?.setCockpitSubject?.(id) === true;
     },
     read() {
-      return cabViewFrame(layer()?.getCockpitSubject?.() ?? null);
+      const vehicle = layer()?.getCockpitSubject?.() ?? null;
+      const frame = cabViewFrame(vehicle, heldHeading);
+      if (frame && enRoute(vehicle) && Number.isFinite(frame.headingDeg))
+        heldHeading = frame.headingDeg;
+      quiet(frame);
+      return frame;
     },
     hud() {
       return cabViewHud(layer()?.getCockpitSubject?.() ?? null);
     },
     release(id) {
+      quiet(null);
+      heldHeading = null;
       const transit = layer();
       // Harmless for a vehicle it does not hold, as the Cockpit requires.
       if (transit?.getCockpitSubject?.()?.key === id)

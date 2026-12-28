@@ -1,4 +1,5 @@
 import { TRAFFIC_TIMING_ENABLED } from './policy.js';
+import { fromDegrees } from '../../geo/ellipsoid.js';
 import { createStyle } from './style.js';
 import { createTiming } from './timing.js';
 import { createModel } from './model.js';
@@ -122,6 +123,34 @@ export function createTrafficLayer({ services, source, detailHooks = null }) {
     state._lastViewCenter = null;
   };
 
+  /**
+   * Keep the simulated cars out of a sphere around a point, or everywhere
+   * again with null: for a first-person view, from which their invented lanes
+   * do not pass. The cars beyond it are drawn as ever.
+   * @param {{latitude: number, longitude: number, radiusM: number}|null} zone
+   */
+  const setQuietZone = (zone) => {
+    const valid =
+      zone &&
+      Number.isFinite(zone.latitude) &&
+      Number.isFinite(zone.longitude) &&
+      zone.radiusM > 0;
+    if (!valid) {
+      if (state._quietZone) {
+        state._quietZone = null;
+        services.render?.governorRequestRender?.('traffic-quiet-zone');
+      }
+      return;
+    }
+    const centre = fromDegrees(zone.longitude, zone.latitude, 0);
+    state._quietZone = {
+      x: centre.x,
+      y: centre.y,
+      z: centre.z,
+      radiusSq: zone.radiusM * zone.radiusM,
+    };
+  };
+
   return Object.assign(
     {},
     parts.controls.methods,
@@ -129,6 +158,7 @@ export function createTrafficLayer({ services, source, detailHooks = null }) {
     parts.ingestion.methods,
     {
       setDetailOpacity,
+      setQuietZone,
       hasDetailContent,
       getDetailState,
       clearDetail,

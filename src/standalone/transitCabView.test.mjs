@@ -21,7 +21,8 @@ const bus = (more = {}) => ({
     reportedSpeedMps: 10,
     reportAgeMs: 20_000,
     shownBehindMs: 40_000,
-    word: 'Moving',
+    word: 'EN ROUTE',
+    derivedSpeedMps: 9,
     feedStale: false,
   },
   provenance: { positionSource: 'gps' },
@@ -108,7 +109,7 @@ test('an estimated train is said to be one', () => {
       routeLabel: 'Yellow Line',
       label: 'Estimated: to Antioch',
       provenance: { positionSource: 'schedule' },
-      motion: { courseDeg: 10, derivedSpeedMps: 20, word: 'Moving' },
+      motion: { courseDeg: 10, derivedSpeedMps: 20, word: 'EN ROUTE' },
     }),
   );
   provider.hold('bart:1');
@@ -130,4 +131,36 @@ test('a silent feed is said to be silent', () => {
     true,
   );
   assert.equal(cockpitSubjectHudView(provider.hud()).banner.tone, 'warning');
+});
+
+test('a stopped vehicle keeps the way it was facing, and reads zero', () => {
+  let vehicle = bus();
+  let held = null;
+  const zones = [];
+  const layer = {
+    getSelectedVehicle: () => vehicle,
+    getCockpitSubject: () => held,
+    setCockpitSubject(key) {
+      held = key === null ? null : vehicle;
+      return true;
+    },
+  };
+  const traffic = { setQuietZone: (zone) => zones.push(zone) };
+  const [provider] = cockpitSubjectProviders([
+    createTransitCabView(() => layer, { trafficLayer: () => traffic }),
+  ]);
+  provider.hold(vehicle.key);
+  assert.equal(provider.read(0, {}).headingDeg, 90);
+  // It stops, and its feed now reports north, as many do for a standing bus.
+  vehicle = held = bus({
+    motion: { courseDeg: 0, reportedSpeedMps: 4, word: 'STOPPED' },
+  });
+  const frame = provider.read(0, {});
+  assert.equal(frame.headingDeg, 90);
+  assert.equal(frame.speedMps, 0);
+  assert.equal(cockpitSubjectHudView(provider.hud()).speed.value, 0);
+  // The simulated cars are kept away while riding, and let back on leaving.
+  assert.equal(zones.at(-1).radiusM, 250);
+  provider.release(vehicle.key, { restore: true });
+  assert.equal(zones.at(-1), null);
 });
