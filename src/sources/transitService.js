@@ -264,6 +264,21 @@ export function createTransitService({
     }
     const { feed } = route;
     const now = Date.now();
+    if (route.route === 'paths') {
+      const packs = loadEstimatePacks
+        ? await loadEstimatePacks(feed.id).catch(() => null)
+        : null;
+      const raw = packs ? await packs.paths().catch(() => null) : null;
+      if (!raw)
+        return reply(404, JSON.stringify({ error: 'No path pack built' }), {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+        });
+      return reply(200, JSON.stringify(raw), {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+      });
+    }
     if (route.route === 'trail') {
       if (!admitHistory(feed.id)) {
         return reply(

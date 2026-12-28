@@ -1003,6 +1003,21 @@ const BART_LINE = Object.freeze({
   20: 'Oakland Airport',
 });
 
+/** BART's published line colours (routes.txt `route_color`). */
+const BART_LINE_COLOR = Object.freeze({
+  Yellow: '#FFFF33',
+  Orange: '#FF9933',
+  Green: '#339933',
+  Red: '#FF0000',
+  Blue: '#0099CC',
+  'Oakland Airport': '#B0BEC7',
+});
+
+function bartLineOf(routeId) {
+  const key = BART_LINE[routeId];
+  return key ? { key, color: BART_LINE_COLOR[key] } : null;
+}
+
 function bartRouteLabel(routeId) {
   return BART_LINE[routeId] ? `${BART_LINE[routeId]} Line` : routeId;
 }
@@ -1032,6 +1047,8 @@ function transitFeed(fields) {
  *   speedUnit?: 'km/h', refreshMs?: number, sourceUrl?: string,
  *   keyEnv?: string, keyParam?: string,
  *   estimate?: 'trip-updates', staticGtfsUrl?: string,
+ *   lineOf?: (routeId: string) => {key: string, color: string}|null,
+ *   lineOrder?: ReadonlyArray<string>,
  *   vehicleKey?: (record: object) => string|null,
  *   creditDated?: boolean,
  *   keepVehicle?: (mode: string, routeId: string|null, tripId: string|null) => boolean,
@@ -2320,6 +2337,9 @@ export const TRANSIT_FEED_REGISTRY = Object.freeze([
     },
     defaultMode: 'subway',
     routeLabel: bartRouteLabel,
+    // The line map (src/data/transitLineMap.js) and each train's colour.
+    lineOf: bartLineOf,
+    lineOrder: Object.freeze(['Yellow', 'Red', 'Orange', 'Green', 'Blue']),
   }),
 ]);
 
@@ -2523,6 +2543,20 @@ export function transitRouteLabel(feed, routeId) {
  * needs to gate polling and credit the source, and nothing it could misuse.
  * @returns {object[]}
  */
+/**
+ * The colour of a route's line, for a feed that names its lines (`lineOf`).
+ * @param {object|null} feed Registry entry.
+ * @param {string|null} routeId
+ * @returns {string|null} `#rrggbb`, or null: the vehicle keeps its mode's colour.
+ */
+export function transitRouteColor(feed, routeId) {
+  if (!routeId || typeof feed?.lineOf !== 'function') return null;
+  const color = feed.lineOf(routeId)?.color;
+  return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)
+    ? color
+    : null;
+}
+
 /**
  * The feeds whose positions the server estimates from a timetable and
  * predictions. scripts/build-rail-paths.mjs builds their packs.

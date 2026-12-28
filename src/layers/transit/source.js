@@ -20,6 +20,17 @@ export function createTransitSource({
         throw new Error('Malformed transit feed catalog');
       return body.feeds;
     },
+    /** Read a feed's path pack, for its line map. */
+    async getPaths(feedId, { signal } = {}) {
+      signal?.throwIfAborted();
+      const response = await fetchImpl(
+        `/api/transit/paths/${encodeURIComponent(feedId)}`,
+        { signal, headers: { Accept: 'application/json' } },
+      );
+      if (!response.ok)
+        throw new Error('Transit paths HTTP ' + response.status);
+      return response.json();
+    },
     getHistory(feedId, vehicleId, { signal } = {}) {
       signal?.throwIfAborted();
       return fetchTransitHistory(feedId, vehicleId, signal, fetchImpl);

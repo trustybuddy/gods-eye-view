@@ -54,6 +54,7 @@ import {
   TIMETABLE_POSITION_ALPHA,
 } from '../../data/transitPolicy.js';
 import { hexColor, withAlpha } from '../../render/color.js';
+import { transitRouteColor } from '../../data/transitFeeds.js';
 import { transitCategoryOfMode } from './categories.js';
 import {
   registerTransitViews,
@@ -830,8 +831,14 @@ export function createRendering({ state, services, parts }) {
       entry.detectContact.bracketHalfWidth = Math.ceil(px / 2) + 2;
       entry.detectContact.bracketHalfHeight = Math.ceil(px / 2) + 2;
     }
+    // A feed that names its lines draws each vehicle in its line's colour;
+    // a mono preset keeps its own.
     const color =
       presetColor(style, entry.mode) ||
+      transitRouteColor(
+        state._activeFeeds?.get(entry.feedId),
+        entry.record?.routeId ?? null,
+      ) ||
       TRANSIT_MODE_COLORS[entry.mode] ||
       TRANSIT_MODE_COLORS.unknown;
     marker.color = timetable ? timetableColor(color) : color;

@@ -175,6 +175,7 @@ export function createLifecycle({ state, services, parts }) {
       parts.viewport.cancelCatalog();
       parts.ingestion.abortAllInFlight();
       state._activeFeeds.clear();
+      parts.lineMap?.sync();
       state._feedStatus.clear();
       for (const entry of state._vehicles.values()) {
         entry.detectContact = null;
@@ -245,6 +246,7 @@ export function createLifecycle({ state, services, parts }) {
     destroy(viewer) {
       this.disable(viewer);
       parts.rendering.stopModels(true);
+      parts.lineMap?.dispose();
       parts.rendering.destroyMarkers(viewer);
       state._overlayHost.clearSource(TRANSIT_SELECTED_OVERLAY_SOURCE_ID);
       parts.height.clear();

@@ -236,6 +236,7 @@ export function createViewport({ state, services, parts, source }) {
     // After any answer the host still has to take (`afterTakes`), as of
     // the layer's clock then; at once when it gives none.
     (parts.ingestion.afterTakes ?? runAtOnce)(sweepAndHold);
+    parts.lineMap?.sync();
     governorRequestRender('transit-proximity');
     // Repaint now: the row follows the camera, the manager tick is 15 s.
     if (changed) state._panel?.invalidate();
@@ -252,6 +253,8 @@ export function createViewport({ state, services, parts, source }) {
     // A person dragging the globe should not wait a third of a second for the
     // vehicles under the cursor to start moving again.
     refreshViewBounds();
+    // The line map's stripes keep their spacing on screen as the camera moves.
+    parts.lineMap?.sync();
     clock().clear(state._cameraDebounceTimer);
     // Retiring above the altitude ceiling runs immediately so continuous rapid
     // zoom-out never drags local city buses into orbital space.

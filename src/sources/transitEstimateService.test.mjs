@@ -118,3 +118,25 @@ test('the service answers an estimated feed in the vehicle snapshot shape', asyn
   assert.deepEqual(body.vehicles, []);
   service.close();
 });
+
+test('an estimated feed serves its path pack, and no other feed does', async () => {
+  const pack = { version: 1, feedId: 'bart-estimated', shapes: [], dist: [] };
+  const service = createTransitService({
+    fetchImpl: async () => new Response(new Uint8Array()),
+    loadEstimatePacks: async () => ({
+      stamp: '1',
+      schedule: async () => rawSchedule,
+      paths: async () => pack,
+    }),
+  });
+  const ask = (path) =>
+    service.handle({
+      url: `http://localhost/api/transit/${path}`,
+      method: 'GET',
+    });
+  const got = await ask('paths/bart-estimated');
+  assert.equal(got.status, 200);
+  assert.deepEqual(await got.json(), pack);
+  assert.equal((await ask('paths/scmetro-santa-cruz')).status, 404);
+  service.close();
+});

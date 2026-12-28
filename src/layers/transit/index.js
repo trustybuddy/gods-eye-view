@@ -11,6 +11,7 @@ import { createLifecycle } from './lifecycle.js';
 import { createTesting } from './testing.js';
 import { createTransitCockpitSubject } from './cockpitSubject.js';
 import { createControls } from './controls.js';
+import { createLineMap } from './lineMap.js';
 import { TRANSIT_POLL_MS } from './policy.js';
 
 /**
@@ -51,6 +52,7 @@ export function createTransitLayer({
   parts.rendering = createRendering(context);
   parts.ingestion = createIngestion(context);
   parts.viewport = createViewport(context);
+  parts.lineMap = createLineMap(context);
   parts.queries = createQueries(context);
   parts.lifecycle = createLifecycle(context);
   parts.testing = createTesting(context);

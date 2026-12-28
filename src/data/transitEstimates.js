@@ -95,6 +95,9 @@ export function estimateVehicles(feed, model, delays, nowMs) {
       status: point.dwell ? 'STOPPED_AT' : 'IN_TRANSIT_TO',
       occupancy: null,
       estimated: true,
+      // The layer's own word for a position a server placed: drawn ringed
+      // and dimmed, and its card says so.
+      positionSource: 'schedule',
       delaySec: Number.isFinite(point.delaySec) ? point.delaySec : null,
     });
   }
