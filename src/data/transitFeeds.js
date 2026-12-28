@@ -2278,6 +2278,12 @@ export const TRANSIT_FEED_REGISTRY = Object.freeze([
       note: 'SCMTD Developer License Agreement on the developer page linked above (read 2026-12-27), which lists this GTFS-RT vehicle feed beside the trip-update and alert feeds and says the feeds are licensed under CC BY 4.0. No registration is asked for the GTFS-RT feeds. SCMTD trademarks, logo and system map may not be used with the data, so the credit is text only.',
     },
     defaultMode: 'bus',
+    // Street paths, so a bus moves along its route between two reports
+    // (src/data/transitRoadPaths.js), from METRO's static GTFS.
+    roadPaths: true,
+    staticGtfsUrl: 'https://developer.scmetro.org/gtfs.zip',
+    staticRouteTypes: Object.freeze([3]),
+    classify: () => ({ category: 'local', mode: 'rail' }),
   }),
   transitFeed({
     id: 'bay511-sf-bay-area',

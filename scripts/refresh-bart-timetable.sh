@@ -32,5 +32,9 @@ fi
 node scripts/build-rail-paths.mjs --feed bart-estimated --days 14 --force \
   --local-gtfs "bart-estimated=$current"
 
+# Santa Cruz METRO's street paths: a small keyless download, rebuilt nightly.
+node scripts/build-rail-paths.mjs --feed scmetro-santa-cruz --no-schedule \
+  --force || echo "[scmetro] street paths not rebuilt"
+
 # The street paths of the 511 feed are kept fresh by the same nightly run.
 sh scripts/refresh-bay511-paths.sh || echo "[bay511] street paths not rebuilt"
