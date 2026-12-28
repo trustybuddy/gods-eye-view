@@ -72,7 +72,10 @@ const estimated = (vehicle) =>
 export function cabViewTitle(vehicle) {
   const kind = MODE_NAME[vehicle.mode] || 'Vehicle';
   const route = vehicle.routeLabel ? `${kind} ${vehicle.routeLabel}` : kind;
-  const number = estimated(vehicle) ? '' : vehicle.label || vehicle.id;
+  // The fleet number: a merged feed's id leads with its operator (`GG:1908`).
+  const number = estimated(vehicle)
+    ? ''
+    : String(vehicle.label || vehicle.id || '').replace(/^[^:]+:/, '');
   return number && number !== vehicle.routeLabel
     ? `${route} · ${number}`
     : route;

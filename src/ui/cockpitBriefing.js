@@ -20,6 +20,7 @@ import {
   regionalNewsWindowHours,
 } from '../data/regionalNewsWindow.js';
 import { worldClock } from '../time/worldClock.js';
+import { nearestCity } from '../data/wikidataCities.js';
 
 const NEWS_ROWS = 4;
 
@@ -73,7 +74,10 @@ export function showBriefPage(index, { manual = false } = {}) {
         ? this.brief.news.footer
         : page.sourceKey
           ? t(page.sourceKey)
-          : page.source,
+          : // A ground subject's place is a city from the bundled list.
+            page.id === 'local' && this.groundPlace
+            ? 'WIKIDATA · OPEN-METEO · UTC'
+            : page.source,
   });
   this.publishBriefView();
   if (manual && this.briefAutoRotateEnabled)
@@ -191,8 +195,52 @@ export function updateLocalPosition(info) {
   this.publishBriefView();
 }
 
+/** A ridden ground subject's city is looked up again past this far (deg). */
+const GROUND_PLACE_CELL_DEG = 0.02;
+
+/**
+ * The city a ground-level subject is in (a provider's: a bus, a tram, a
+ * train), for the Local Info page. The regional brief names the physical
+ * region a point is in, which suits an aircraft and says "Coast Ranges" of a
+ * street in San Francisco; the bundled city list (the HUD's own) names the
+ * city, offline. Asked once per small cell the subject is in; null for an
+ * aircraft, a satellite or a vessel, which keep the brief's region.
+ * @param {object} info The ridden subject.
+ */
+export function refreshGroundPlace(info) {
+  if (info?.generic !== true) {
+    this.groundPlace = null;
+    this.groundPlaceCell = null;
+    return;
+  }
+  const cell = `${info.id}:${Math.round(info.latitude / GROUND_PLACE_CELL_DEG)}:${Math.round(info.longitude / GROUND_PLACE_CELL_DEG)}`;
+  if (cell === this.groundPlaceCell) return;
+  this.groundPlaceCell = cell;
+  Promise.resolve()
+    .then(() => nearestCity(info.latitude, info.longitude))
+    .then((city) => {
+      if (this.destroyed || this.groundPlaceCell !== cell) return;
+      const label = city?.name
+        ? [city.name, city.country].filter(Boolean).join(', ').toUpperCase()
+        : null;
+      if (label === this.groundPlace) return;
+      this.groundPlace = label;
+      if (label) {
+        this.brief.local.place = label;
+        // The footer credits where the name came from.
+        if (this.brief.pageId === 'local')
+          this.brief.source = 'WIKIDATA · OPEN-METEO · UTC';
+        this.publishBriefView();
+      }
+    })
+    .catch(() => {
+      // The city list did not load: the brief's region stands.
+    });
+}
+
 export function maybeRefreshRegionalBrief(info) {
   if (this.destroyed) return;
+  refreshGroundPlace.call(this, info);
   if (
     !this.active ||
     !Number.isFinite(info.latitude) ||
@@ -398,6 +446,9 @@ export function renderRegionalBriefStatus(status, info) {
   if (this.briefPageIndex === 1) this.brief.source = news.footer;
   if (status === 'loading') local.place = t('RESOLVING REGION');
   if (status === 'unavailable') local.place = t('REGION UNAVAILABLE');
+  // A ground subject's city, once known, stands in for the region.
+  if (info?.generic === true && this.groundPlace)
+    local.place = this.groundPlace;
   local.coordinates = localCoordinates(info);
   this.publishBriefView();
 }
@@ -434,7 +485,11 @@ export function renderRegionalBrief(payload, info) {
     })),
   };
   this.brief.local = {
-    place: placeLabel.toUpperCase(),
+    // A ground subject's city (refreshGroundPlace) stands in for the region.
+    place:
+      info?.generic === true && this.groundPlace
+        ? this.groundPlace
+        : placeLabel.toUpperCase(),
     coordinates: localCoordinates(info),
     temperature: Number.isFinite(weather?.temperatureC)
       ? `${Math.round(weather.temperatureC)}°C`
