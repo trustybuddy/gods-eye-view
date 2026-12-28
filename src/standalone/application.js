@@ -10,6 +10,7 @@ import { createStandaloneTools } from './tools.js';
 import { applyDocumentTranslations, followPageLocale } from '../i18n/page.js';
 import { mountApplicationViews } from '../ui/views/index.js';
 import { createGoogleTokenSource } from '../maps/googleTokens.js';
+import { createTransitCabView } from './transitCabView.js';
 
 // The existing controls and layer catalog contain page-scoped state.
 let constructed = false;
@@ -95,6 +96,16 @@ export function createStandaloneApplication({
         loaderStatus,
         placeSearch,
         catalog,
+        services: {
+          ...context.services,
+          // The Cockpit's cab view for buses, trams, trains and ferries.
+          cockpitSubjects: [
+            ...(context.services?.cockpitSubjects ?? []),
+            createTransitCabView(() =>
+              catalog?.layers?.find((layer) => layer.id === 'transit'),
+            ),
+          ],
+        },
       }),
     createData: (context) =>
       createStandaloneData({ ...context, allowQaRegistration, catalog }),

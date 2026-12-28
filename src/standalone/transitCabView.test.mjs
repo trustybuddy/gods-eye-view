@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  cockpitSubjectCandidate,
+  cockpitSubjectFrame,
+  cockpitSubjectHudView,
+  cockpitSubjectProviders,
+} from '../cockpitSubjectProviders.js';
+import { createTransitCabView } from './transitCabView.js';
+
+const bus = (more = {}) => ({
+  key: 'feed:SF:8012',
+  id: 'SF:8012',
+  label: '8012',
+  routeLabel: '5',
+  mode: 'bus',
+  selectedAtMs: 5,
+  position: { latitude: 37.77, longitude: -122.41, groundHeightM: 12 },
+  motion: {
+    courseDeg: 90,
+    reportedSpeedMps: 10,
+    reportAgeMs: 20_000,
+    shownBehindMs: 40_000,
+    word: 'Moving',
+    feedStale: false,
+  },
+  provenance: { positionSource: 'gps' },
+  feed: { name: 'Bay Area transit', attribution: '511.org' },
+  ...more,
+});
+
+function fixture(vehicle = bus()) {
+  let held = null;
+  let selected = vehicle;
+  const layer = {
+    getSelectedVehicle: () => selected,
+    getCockpitSubject: () => held,
+    setCockpitSubject(key) {
+      if (key === null) held = null;
+      else if (selected?.key === key) held = selected;
+      else return false;
+      return true;
+    },
+  };
+  const warnings = [];
+  const [provider] = cockpitSubjectProviders(
+    [createTransitCabView(() => layer)],
+    { warn: (message) => warnings.push(message) },
+  );
+  return {
+    provider,
+    warnings,
+    held: () => held,
+    deselect: () => (selected = null),
+  };
+}
+
+test('the Cockpit accepts the provider as written', () => {
+  const { provider, warnings } = fixture();
+  assert.deepEqual(warnings, []);
+  assert.equal(provider.kind, 'transit-cab');
+  assert.equal(provider.layerId, 'transit');
+});
+
+test('the selected vehicle can be entered, held, read and let go', () => {
+  const { provider, held } = fixture();
+  const candidate = cockpitSubjectCandidate(provider.candidate());
+  assert.equal(candidate.id, 'feed:SF:8012');
+  assert.equal(candidate.name, 'Bus 5 · 8012');
+  assert.equal(provider.isEntryAllowed(candidate), true);
+  assert.equal(provider.hold(candidate.id), true);
+  const frame = cockpitSubjectFrame(provider.read(0, {}), candidate.id);
+  assert.equal(frame.headingDeg, 90);
+  assert.equal(frame.heightM, 12);
+  assert.equal(frame.anchor, 'exact');
+  assert.ok(frame.eye.upM > 1 && frame.eye.upM < 4);
+  provider.release(candidate.id, { restore: true });
+  assert.equal(held(), null);
+  // Releasing again, or something it never held, changes nothing.
+  provider.release(candidate.id, { restore: false });
+  provider.release('other', { restore: false });
+});
+
+test('with nothing selected there is nothing to enter', () => {
+  const { provider, deselect } = fixture();
+  deselect();
+  assert.equal(provider.candidate(), null);
+  assert.equal(provider.hold('feed:SF:8012'), false);
+  assert.equal(provider.read(0, {}), null);
+});
+
+test('the display names the vehicle and how fresh its position is', () => {
+  const { provider } = fixture();
+  provider.hold('feed:SF:8012');
+  const hud = cockpitSubjectHudView(provider.hud());
+  assert.equal(hud.title, 'Bus 5 · 8012');
+  assert.equal(hud.meta.text, 'Reported 20 s ago');
+  assert.ok(hud.speed.value > 0);
+  assert.equal(hud.sources[0].text, '511.org');
+  assert.equal(hud.banner, null);
+});
+
+test('an estimated train is said to be one', () => {
+  const { provider } = fixture(
+    bus({
+      key: 'bart:1',
+      mode: 'subway',
+      routeLabel: 'Yellow Line',
+      label: 'Estimated: to Antioch',
+      provenance: { positionSource: 'schedule' },
+      motion: { courseDeg: 10, derivedSpeedMps: 20, word: 'Moving' },
+    }),
+  );
+  provider.hold('bart:1');
+  const hud = cockpitSubjectHudView(provider.hud());
+  assert.equal(hud.title, 'Metro Yellow Line');
+  assert.equal(hud.meta.text, 'Estimated from predictions');
+  assert.equal(hud.meta.tone, 'estimate');
+  assert.equal(hud.speed.tag, 'EST');
+  assert.equal(hud.readouts.find((row) => row.id === 'bound').value, 'Antioch');
+});
+
+test('a silent feed is said to be silent', () => {
+  const { provider } = fixture(
+    bus({ motion: { courseDeg: 90, feedStale: true } }),
+  );
+  provider.hold('feed:SF:8012');
+  assert.equal(
+    cockpitSubjectFrame(provider.read(0, {}), 'feed:SF:8012').stale,
+    true,
+  );
+  assert.equal(cockpitSubjectHudView(provider.hud()).banner.tone, 'warning');
+});

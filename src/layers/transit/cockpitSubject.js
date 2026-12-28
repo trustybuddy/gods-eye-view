@@ -112,7 +112,8 @@ export function createTransitCockpitSubject({ state, parts, services }) {
     stop.status = record.status || null;
 
     const provenance = draft.provenance;
-    provenance.positionSource = 'gps';
+    // 'schedule' for a position the server placed (an estimated feed's).
+    provenance.positionSource = record.positionSource ?? 'gps';
     provenance.timestampSource = record.timestampSource ?? null;
 
     const view = draft.view;
