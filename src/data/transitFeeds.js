@@ -2145,6 +2145,25 @@ export const TRANSIT_FEED_REGISTRY = Object.freeze([
     },
     defaultMode: 'tram',
   }),
+  transitFeed({
+    id: 'scmetro-santa-cruz',
+    name: 'Santa Cruz METRO',
+    operator: 'Santa Cruz Metropolitan Transit District (Santa Cruz METRO)',
+    region: 'Santa Cruz, CA',
+    center: { lat: 36.97, lon: -122.03 },
+    // The county's routes, out to Watsonville and the Highway 17 Express to San Jose.
+    loadRadiusKm: 45,
+    url: 'https://rt.scmetro.org/gtfsrt/vehicles',
+    license: 'CC BY 4.0, with the SCMTD Developer License Agreement',
+    licenseUrl: 'https://developer.scmetro.org/',
+    attribution: 'Santa Cruz METRO',
+    terms: {
+      quote:
+        'non-exclusive, limited and revocable rights to use, reproduce, and redistribute SCMTD Data',
+      note: 'SCMTD Developer License Agreement on the developer page linked above (read 2026-12-27), which lists this GTFS-RT vehicle feed beside the trip-update and alert feeds and says the feeds are licensed under CC BY 4.0. No registration is asked for the GTFS-RT feeds. SCMTD trademarks, logo and system map may not be used with the data, so the credit is text only.',
+    },
+    defaultMode: 'bus',
+  }),
 ]);
 
 /**
