@@ -29,6 +29,7 @@ import {
   transitRedirectDecision,
   transitResponseHeaders,
   transitUpstreamHeaders,
+  transitRequestUrl,
 } from '../data/transitProxy.js';
 
 /**
@@ -52,7 +53,7 @@ export async function fetchTransitFeed(
   fetchImpl = fetch,
   validators = null,
 ) {
-  let current = feed.url;
+  let current = transitRequestUrl(feed);
   for (let hop = 0; hop <= TRANSIT_MAX_REDIRECTS; hop += 1) {
     const response = await fetchImpl(current, {
       signal,

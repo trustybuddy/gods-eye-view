@@ -99,6 +99,27 @@ export function resolveTransitRoute(url) {
 }
 
 /**
+ * The address the server asks for one feed's vehicles.
+ *
+ * A feed whose operator issues a key names the setting that holds it
+ * (`keyEnv`) and never the key: the registry is bundled into the browser, so
+ * the key is read from the server's environment and added here, to the one
+ * request the server makes. It reaches no catalog, snapshot, header or log.
+ * A keyed feed with no key set is not asked for at all.
+ * @param {{url: string, keyEnv?: string, keyParam?: string}} feed Registry entry.
+ * @param {Record<string, string|undefined>} [env] Server environment.
+ * @returns {string}
+ */
+export function transitRequestUrl(feed, env = globalThis.process?.env ?? {}) {
+  if (!feed?.keyEnv) return feed.url;
+  const key = String(env[feed.keyEnv] || '').trim();
+  if (!key) throw new Error(`${feed.keyEnv} is not set`);
+  const url = new URL(feed.url);
+  url.searchParams.set(feed.keyParam || 'api_key', key);
+  return url.href;
+}
+
+/**
  * Request headers for one upstream fetch.
  *
  * Three of these are obligations, not politeness. Feeds that ask consumers to
@@ -248,7 +269,9 @@ export function repairVehicleTimestamps(vehicles, headerTimestamp, fetchedAtS) {
  *   vehicles: object[] }}
  */
 export function buildTransitSnapshot(feed, bytes, now = Date.now()) {
-  const decoded = decodeVehiclePositions(bytes);
+  const decoded = decodeVehiclePositions(bytes, {
+    vehicleKey: feed.vehicleKey,
+  });
   if (decoded.incrementality !== GTFS_INCREMENTALITY_FULL_DATASET) {
     throw new TransitFeedShapeError(
       `feed is differential (incrementality ${decoded.incrementality})`,

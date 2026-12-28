@@ -240,16 +240,26 @@ export function normalizeVehicleEntity(entity) {
  * Decode a VehiclePositions feed into the compact snapshot the proxy serves.
  * Duplicate vehicle ids keep the newest timestamp (feeds occasionally repeat
  * a vehicle across two trip entities during a handover).
+ *
+ * A feed that merges several operators can repeat one fleet number under two
+ * of them. Its `vehicleKey` names each vehicle apart before duplicates are
+ * folded, and drops (null) a vehicle it cannot name.
  * @param {Uint8Array|ArrayBuffer} bytes Protobuf wire bytes.
+ * @param {{vehicleKey?: ((record: object) => string|null)|null}} [options]
  * @returns {{ version: string|null, timestamp: number|null, incrementality: number,
  *   entityCount: number, truncated: boolean, vehicles: object[] }}
  */
-export function decodeVehiclePositions(bytes) {
+export function decodeVehiclePositions(bytes, { vehicleKey = null } = {}) {
   const message = decodeFeedMessage(bytes);
   const byId = new Map();
   for (const entity of message.entities) {
-    const record = normalizeVehicleEntity(entity);
+    let record = normalizeVehicleEntity(entity);
     if (!record) continue;
+    if (typeof vehicleKey === 'function') {
+      const key = vehicleKey(record);
+      if (typeof key !== 'string' || !key) continue;
+      record = { ...record, id: key };
+    }
     const existing = byId.get(record.id);
     if (!existing || (record.timestamp ?? 0) >= (existing.timestamp ?? 0)) {
       byId.set(record.id, record);

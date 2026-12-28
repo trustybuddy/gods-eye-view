@@ -912,6 +912,81 @@ const capMetroRouteMode = routeModeTable({ rail: ['550'] });
  * @param {object} fields
  * @returns {Readonly<object>}
  */
+/**
+ * 511 SF Bay's regional feed merges the region's operators into one message.
+ * Every route and trip id is `<operator code>:<the operator's own id>`; the
+ * vehicle ids are the operators' bare fleet numbers, which repeat between
+ * them (62 of 1,360 in a sample read 2026-12-27).
+ * @param {string|null} routeId
+ * @returns {{operator: string, route: string}|null}
+ */
+function bay511Route(routeId) {
+  const at = typeof routeId === 'string' ? routeId.indexOf(':') : -1;
+  return at > 0 && at < routeId.length - 1
+    ? { operator: routeId.slice(0, at), route: routeId.slice(at + 1) }
+    : null;
+}
+
+/** 511 operators whose every vehicle is one mode other than a bus. */
+const BAY511_OPERATOR_MODE = Object.freeze({
+  AM: 'rail', // Capitol Corridor
+  CE: 'rail', // Altamont Corridor Express
+  CT: 'rail', // Caltrain
+  SA: 'rail', // SMART
+  BA: 'subway', // BART
+  GF: 'ferry', // Golden Gate Ferry
+  SB: 'ferry', // San Francisco Bay Ferry
+});
+
+/** 511 routes that are not buses, on operators that also run buses. */
+const BAY511_ROUTE_MODE = Object.freeze({
+  // Muni Metro, the F historic streetcars and the three cable car lines.
+  SF: Object.freeze({
+    F: 'tram',
+    J: 'tram',
+    K: 'tram',
+    L: 'tram',
+    M: 'tram',
+    N: 'tram',
+    S: 'tram',
+    T: 'tram',
+    CA: 'cable_tram',
+    PH: 'cable_tram',
+    PM: 'cable_tram',
+  }),
+  // VTA light rail.
+  SC: Object.freeze({
+    'Blue Line': 'tram',
+    'Green Line': 'tram',
+    'Orange Line': 'tram',
+  }),
+});
+
+function bay511RouteMode(routeId) {
+  const parsed = bay511Route(routeId);
+  if (!parsed) return 'unknown';
+  return (
+    BAY511_OPERATOR_MODE[parsed.operator] ??
+    BAY511_ROUTE_MODE[parsed.operator]?.[parsed.route] ??
+    'bus'
+  );
+}
+
+/** The route as the operator signs it: `SF:38R` is the 38R. */
+function bay511RouteLabel(routeId) {
+  return bay511Route(routeId)?.route ?? routeId;
+}
+
+/**
+ * Name a 511 vehicle by its operator and fleet number. A vehicle on no route
+ * carries no operator code, so it cannot be told from another operator's
+ * vehicle of the same number, and it is not in service: it is dropped.
+ */
+function bay511VehicleKey(record) {
+  const parsed = bay511Route(record.routeId);
+  return parsed ? `${parsed.operator}:${record.id}` : null;
+}
+
 function transitFeed(fields) {
   return Object.freeze({
     defaultEnabled: true,
@@ -935,6 +1010,8 @@ function transitFeed(fields) {
  *   defaultMode: string, routeMode?: (routeId: string|null) => string,
  *   routeCorrections?: Readonly<Record<string, string>>,
  *   speedUnit?: 'km/h', refreshMs?: number, sourceUrl?: string,
+ *   keyEnv?: string, keyParam?: string,
+ *   vehicleKey?: (record: object) => string|null,
  *   creditDated?: boolean,
  *   keepVehicle?: (mode: string, routeId: string|null, tripId: string|null) => boolean,
  * }>>}
@@ -2163,6 +2240,35 @@ export const TRANSIT_FEED_REGISTRY = Object.freeze([
       note: 'SCMTD Developer License Agreement on the developer page linked above (read 2026-12-27), which lists this GTFS-RT vehicle feed beside the trip-update and alert feeds and says the feeds are licensed under CC BY 4.0. No registration is asked for the GTFS-RT feeds. SCMTD trademarks, logo and system map may not be used with the data, so the credit is text only.',
     },
     defaultMode: 'bus',
+  }),
+  transitFeed({
+    id: 'bay511-sf-bay-area',
+    name: 'Bay Area transit (511 SF Bay)',
+    operator: 'Metropolitan Transportation Commission (511 SF Bay)',
+    region: 'San Francisco Bay Area, CA',
+    center: { lat: 37.75, lon: -122.2 },
+    // Santa Rosa and Fairfield to Gilroy, the coast to Livermore and Antioch.
+    loadRadiusKm: 110,
+    // The one regional feed, every operator in one request. The token is
+    // added server-side from BAY511_API_KEY (transitRequestUrl) and is never
+    // written here.
+    url: 'https://api.511.org/Transit/VehiclePositions?agency=RG',
+    keyEnv: 'BAY511_API_KEY',
+    keyParam: 'api_key',
+    // 60 requests per 3,600 seconds per token: one request every 65 s.
+    refreshMs: 65_000,
+    license:
+      '511 Data Disseminator Agreement (free token, acknowledgement required)',
+    licenseUrl: 'https://511.org/open-data/token',
+    attribution: '511.org',
+    terms: {
+      quote: 'acknowledgement of 511.org as the data provider is required',
+      note: '511 Open Data portal (https://511.org/open-data, read 2026-12-27). Not an open licence: the data is free with a token issued on accepting the 511 Data Disseminator Agreement linked from the token page, and the token allows 60 requests per 3,600 seconds. This feed needs the operator of this app to hold their own token in BAY511_API_KEY; without one the feed is not asked for.',
+    },
+    defaultMode: 'bus',
+    routeMode: bay511RouteMode,
+    routeLabel: bay511RouteLabel,
+    vehicleKey: bay511VehicleKey,
   }),
 ]);
 
