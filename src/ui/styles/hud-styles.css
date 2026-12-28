@@ -395,7 +395,8 @@ body.recording-mode #intel-hud[data-hud-style] #hud-rec-dot {
 html:not([dir='rtl'])
   #intel-hud[data-hud-style='dual-reg']
   #hud-timestamp::after {
-  content: 'Z';
+  /* The clock's zone, in amber over its own letters: Z, or PST. */
+  content: attr(data-zone);
   position: absolute;
   top: 0;
   right: 0;
@@ -668,7 +669,8 @@ body.recording-mode #intel-hud[data-hud-style='vault'] .hud-rec-label {
 }
 
 html:not([dir='rtl']) #intel-hud[data-hud-style='vault'] #hud-timestamp::after {
-  content: 'Z';
+  /* The clock's zone, in amber over its own letters: Z, or PST. */
+  content: attr(data-zone);
   position: absolute;
   top: 0;
   right: 0;
@@ -897,7 +899,8 @@ body.mobile-shell #intel-hud[data-hud-style='dual-bezel']::after {
 html:not([dir='rtl'])
   #intel-hud[data-hud-style='dual-bezel']
   #hud-timestamp::after {
-  content: 'Z';
+  /* The clock's zone, in amber over its own letters: Z, or PST. */
+  content: attr(data-zone);
   position: absolute;
   top: 0;
   right: 0;
@@ -1100,7 +1103,8 @@ html:not([dir='rtl'])
 html:not([dir='rtl'])
   #intel-hud[data-hud-style='classic']
   #hud-timestamp::after {
-  content: 'Z';
+  /* The clock's zone, in amber over its own letters: Z, or PST. */
+  content: attr(data-zone);
   position: absolute;
   top: 0;
   right: 0;

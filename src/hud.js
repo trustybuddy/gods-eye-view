@@ -66,6 +66,10 @@ import { CURSOR_LINE_BLANK, cursorReadout } from './hudCursor.js';
 
 // The HUD stamps its readouts with the world time; its sun is the sky's.
 const hudTime = worldTimeFor('hud');
+/** The clock's time zone is asked for once per cell this wide (degrees). */
+const HUD_ZONE_CELL_DEG = 0.5;
+/** Above this the view takes in many zones, and the clock reads UTC (m). */
+const HUD_ZONE_MAX_ALTITUDE_M = 2_000_000;
 const skyTime = worldTimeFor('sky');
 
 /** Color palettes keyed by shader mode; applied as CSS custom properties. */
@@ -200,6 +204,9 @@ export class IntelHUD {
    *   Optional active basemap stack source.
    * @param {() => number} [options.monotonicNow]
    *   Optional monotonic clock (ms) for deterministic slew-rate tests.
+   * @param {(lat: number, lon: number) => Promise<{timeZone?: ?string, utcOffsetSeconds?: ?number}|null>} [options.zoneLookup]
+   *   Optional time zone of a point: with it the clock reads the local time
+   *   of the place in view, without it UTC.
    * @param {(lat: number, lon: number, opts?: object) => Promise<object|null>} [options.cityLookup]
    *   Optional offline bundled city lookup override (defaults to `nearestCity`).
    */
@@ -213,6 +220,7 @@ export class IntelHUD {
       mapStackController = null,
       monotonicNow = defaultMonotonicNow,
       cityLookup = nearestCity,
+      zoneLookup = null,
     } = {},
   ) {
     if (!camera) throw new Error('IntelHUD needs a camera port');
@@ -220,6 +228,13 @@ export class IntelHUD {
     this._publish = publish;
     this._monotonicNow = monotonicNow;
     this._cityLookup = cityLookup;
+    // The time zone of the place in view, for the clock (_refreshZone): null
+    // until it is known, and the clock then reads UTC.
+    this._zoneLookup = typeof zoneLookup === 'function' ? zoneLookup : null;
+    this._zone = null;
+    this._zoneCell = null;
+    this._zonePending = null;
+    this._zoneFormats = new Map();
     this.viewer = viewer;
     this._visible = false;
     // Whether the HUD's view is on screen (setDisplayed). While it is not,
@@ -507,11 +522,54 @@ export class IntelHUD {
   }
 
   /**
-   * Format the HUD's world time as a UTC Zulu string.
-   * @returns {string} Timestamp in `YYYY-MM-DD HH:MM:SSZ` format.
+   * Keep the clock's time zone that of the place in view: asked once per
+   * coarse cell the camera is over, and dropped from far enough up that the
+   * view takes in many zones. An answer for a cell the camera has left is
+   * ignored, and a lookup that fails leaves the clock on UTC.
+   * @param {number} latDeg
+   * @param {number} lonDeg
+   * @param {number} altM
+   */
+  _refreshZone(latDeg, lonDeg, altM) {
+    if (!this._zoneLookup) return;
+    if (!(altM < HUD_ZONE_MAX_ALTITUDE_M)) {
+      this._zone = null;
+      this._zoneCell = null;
+      return;
+    }
+    const cell = `${Math.round(latDeg / HUD_ZONE_CELL_DEG)}:${Math.round(lonDeg / HUD_ZONE_CELL_DEG)}`;
+    if (cell === this._zoneCell || cell === this._zonePending) return;
+    this._zonePending = cell;
+    Promise.resolve()
+      .then(() => this._zoneLookup(latDeg, lonDeg))
+      .then((zone) => {
+        if (this._zonePending !== cell) return;
+        this._zonePending = null;
+        this._zoneCell = cell;
+        this._zone =
+          zone && (zone.timeZone || Number.isFinite(zone.utcOffsetSeconds))
+            ? zone
+            : null;
+      })
+      .catch(() => {
+        if (this._zonePending !== cell) return;
+        this._zonePending = null;
+        // Asked again when the camera next changes cell.
+        this._zoneCell = cell;
+        this._zone = null;
+      });
+  }
+
+  /**
+   * Format the HUD's world time: the local time of the place in view with
+   * its zone (`YYYY-MM-DD HH:MM:SS PST`) once that is known (_refreshZone),
+   * else a UTC Zulu string (`YYYY-MM-DD HH:MM:SSZ`).
+   * @returns {string}
    */
   _formatUTC() {
     const now = new Date(hudTime());
+    const local = this._formatLocal(now);
+    if (local) return local;
     const y = now.getUTCFullYear();
     const mo = String(now.getUTCMonth() + 1).padStart(2, '0');
     const d = String(now.getUTCDate()).padStart(2, '0');
@@ -519,6 +577,43 @@ export class IntelHUD {
     const mi = String(now.getUTCMinutes()).padStart(2, '0');
     const s = String(now.getUTCSeconds()).padStart(2, '0');
     return `${y}-${mo}-${d} ${h}:${mi}:${s}Z`;
+  }
+
+  /** The clock in the zone of the place in view, or null without one. */
+  _formatLocal(now) {
+    const zone = this._zone;
+    if (!zone) return null;
+    if (zone.timeZone) {
+      try {
+        let format = this._zoneFormats.get(zone.timeZone);
+        if (!format) {
+          format = new Intl.DateTimeFormat('en-US', {
+            timeZone: zone.timeZone,
+            hourCycle: 'h23',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            timeZoneName: 'short',
+          });
+          this._zoneFormats.set(zone.timeZone, format);
+        }
+        const part = Object.fromEntries(
+          format.formatToParts(now).map(({ type, value }) => [type, value]),
+        );
+        return `${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute}:${part.second} ${part.timeZoneName}`;
+      } catch {
+        // An unknown zone name: fall back to the offset.
+      }
+    }
+    if (!Number.isFinite(zone.utcOffsetSeconds)) return null;
+    const at = new Date(now.getTime() + zone.utcOffsetSeconds * 1000);
+    const two = (value) => String(value).padStart(2, '0');
+    const minutes = Math.round(Math.abs(zone.utcOffsetSeconds) / 60);
+    const offset = `UTC${zone.utcOffsetSeconds < 0 ? '-' : '+'}${Math.floor(minutes / 60)}${minutes % 60 ? `:${two(minutes % 60)}` : ''}`;
+    return `${at.getUTCFullYear()}-${two(at.getUTCMonth() + 1)}-${two(at.getUTCDate())} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}:${two(at.getUTCSeconds())} ${offset}`;
   }
 
   /**
@@ -624,6 +719,7 @@ export class IntelHUD {
     const lonDeg = pose.lon;
     const latDeg = pose.lat;
     const altM = pose.height;
+    this._refreshZone(latDeg, lonDeg, altM);
     const latDMS = this._toDMS(latDeg, 'lat');
     const lonDMS = this._toDMS(lonDeg, 'lon');
     let mgrsLabel = '---';

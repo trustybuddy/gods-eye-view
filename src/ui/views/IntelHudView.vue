@@ -15,6 +15,14 @@ const { hud } = storeToRefs(hudStore);
 // hidden, so the corner does not change size.
 const EMPTY = Object.freeze({ vessel: {}, sensor: [], recShown: null });
 const view = computed(() => hud.value ?? EMPTY);
+// The clock's zone as it ends its text (Z, or a place's own: PST), which
+// the styles draw in amber over those letters.
+const clockZone = computed(() => {
+  const text = String(view.value.timestamp ?? '');
+  return /\dZ$/.test(text) || !text.includes(' ')
+    ? 'Z'
+    : text.slice(text.lastIndexOf(' ') + 1);
+});
 // Whether the HUD is on screen: a stylesheet can give #intel-hud or a parent
 // `display: none` (the Cockpit does). IntelHUD does no readout work while it
 // is not, and shows current readouts as soon as it is again. A resize
@@ -83,7 +91,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="hud-corner hud-top-right">
       <div class="hud-content" style="text-align: right">
-        <div class="hud-readout"><div class="hud-rec"><span id="hud-rec-dot" :style="view.recShown === null ? undefined : { visibility: view.recShown ? 'visible' : 'hidden' }">●</span><template v-if="view.rec">{{ ' ' }}<span class="hud-rec-label">{{ view.rec }}</span>{{ '  ' }}</template><span id="hud-timestamp" v-text-data="view.timestamp"></span></div></div>
+        <div class="hud-readout"><div class="hud-rec"><span id="hud-rec-dot" :style="view.recShown === null ? undefined : { visibility: view.recShown ? 'visible' : 'hidden' }">●</span><template v-if="view.rec">{{ ' ' }}<span class="hud-rec-label">{{ view.rec }}</span>{{ '  ' }}</template><span id="hud-timestamp" :data-zone="clockZone" v-text-data="view.timestamp"></span></div></div>
         <div v-if="view.orbital" class="hud-readout"><div class="hud-orbital">{{ view.orbital }}</div></div>
       </div>
       <div class="hud-bracket">┐</div>

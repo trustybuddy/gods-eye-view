@@ -538,6 +538,19 @@ export class StyleManager extends ShellFacade {
     this.hud = new IntelHUD(viewer, {
       mapStackController: this.mapStackController,
       publish: (view) => hudStore.publish(view),
+      // The clock reads the local time of the place in view: its zone comes
+      // with the spot's weather, which the page reads and caches anyway.
+      zoneLookup: async (lat, lon) => {
+        const brief = await services.fetchSpotWeather?.(lat, lon);
+        const reading = brief?.weather ?? brief ?? null;
+        return reading
+          ? {
+              timeZone: reading.timeZone ?? reading.timezone ?? null,
+              utcOffsetSeconds:
+                reading.utcOffsetSeconds ?? reading.utc_offset_seconds ?? null,
+            }
+          : null;
+      },
     });
     // The view says whether it is on screen; off screen the HUD does no
     // readout work.
