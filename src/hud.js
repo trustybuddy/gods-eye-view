@@ -66,6 +66,12 @@ import { CURSOR_LINE_BLANK, cursorReadout } from './hudCursor.js';
 
 // The HUD stamps its readouts with the world time; its sun is the sky's.
 const hudTime = worldTimeFor('hud');
+/**
+ * The place line names the middle of the view while that is within this far
+ * of the camera: 20 km, or 20 times its height, whichever is more.
+ */
+const HUD_WHERE_VIEW_CENTRE_MIN_KM = 20;
+const HUD_WHERE_VIEW_CENTRE_ALTITUDES = 20;
 /** The clock's time zone is asked for once per cell this wide (degrees). */
 const HUD_ZONE_CELL_DEG = 0.5;
 /** Above this the view takes in many zones, and the clock reads UTC (m). */
@@ -794,8 +800,25 @@ export class IntelHUD {
    */
   _resolveWhere(camLatDeg, camLonDeg, altM) {
     const ground = groundAtViewCentre(this.viewer);
-    const lat = Number.isFinite(ground?.lat) ? ground.lat : camLatDeg;
-    const lon = Number.isFinite(ground?.lon) ? ground.lon : camLonDeg;
+    // From near the ground, looking along it, the middle of the view is at
+    // the horizon: a point hundreds of kilometres off, in another city or
+    // another state. The place named is then where the camera stands.
+    const far =
+      Number.isFinite(ground?.lat) &&
+      Number.isFinite(ground?.lon) &&
+      111.32 *
+        Math.hypot(
+          ground.lat - camLatDeg,
+          (((ground.lon - camLonDeg + 540) % 360) - 180) *
+            Math.cos(toRadians(camLatDeg)),
+        ) >
+        Math.max(
+          HUD_WHERE_VIEW_CENTRE_MIN_KM,
+          ((Number.isFinite(altM) ? Math.max(0, altM) : 0) / 1000) *
+            HUD_WHERE_VIEW_CENTRE_ALTITUDES,
+        );
+    const lat = Number.isFinite(ground?.lat) && !far ? ground.lat : camLatDeg;
+    const lon = Number.isFinite(ground?.lon) && !far ? ground.lon : camLonDeg;
 
     if (Number.isFinite(altM) && altM >= HUD_WHERE_ORBITAL_ALT_M) {
       return formatHudWhereLine({ lat, lon, altitudeM: altM });
