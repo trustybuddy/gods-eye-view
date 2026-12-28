@@ -80,9 +80,10 @@ export function resolveTransitRoute(url) {
   const pathname = String(url || '').split('?')[0];
   if (pathname === '/feeds' || pathname === '/feeds/')
     return { route: 'feeds' };
-  const match = /^\/(vehicles|trail|paths)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(
-    pathname,
-  );
+  const match =
+    /^\/(vehicles|trail|paths|stations)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(
+      pathname,
+    );
   if (!match) return null;
   let id, vehicleId;
   try {
@@ -93,10 +94,10 @@ export function resolveTransitRoute(url) {
   }
   const feed = getTransitFeed(id);
   if (!feed) return null;
-  // The path pack behind an estimated feed's line map.
-  if (match[1] === 'paths')
+  // The path pack and the stations behind an estimated feed's line map.
+  if (match[1] === 'paths' || match[1] === 'stations')
     return vehicleId === null && feed.estimate
-      ? { route: 'paths', feed }
+      ? { route: match[1], feed }
       : null;
   if (match[1] === 'vehicles')
     return vehicleId === null ? { route: 'vehicles', feed } : null;

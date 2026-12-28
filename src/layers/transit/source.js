@@ -31,6 +31,18 @@ export function createTransitSource({
         throw new Error('Transit paths HTTP ' + response.status);
       return response.json();
     },
+    /** Read a feed's stations, for its line map. */
+    async getStations(feedId, { signal } = {}) {
+      signal?.throwIfAborted();
+      const response = await fetchImpl(
+        `/api/transit/stations/${encodeURIComponent(feedId)}`,
+        { signal, headers: { Accept: 'application/json' } },
+      );
+      if (!response.ok)
+        throw new Error('Transit stations HTTP ' + response.status);
+      const body = await response.json();
+      return Array.isArray(body?.stations) ? body.stations : [];
+    },
     getHistory(feedId, vehicleId, { signal } = {}) {
       signal?.throwIfAborted();
       return fetchTransitHistory(feedId, vehicleId, signal, fetchImpl);

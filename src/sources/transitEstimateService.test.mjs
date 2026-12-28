@@ -140,3 +140,31 @@ test('an estimated feed serves its path pack, and no other feed does', async () 
   assert.equal((await ask('paths/scmetro-santa-cruz')).status, 404);
   service.close();
 });
+
+test('an estimated feed serves its stations, one per name', async () => {
+  const service = createTransitService({
+    fetchImpl: async () => new Response(new Uint8Array()),
+    loadEstimatePacks: async () => ({
+      stamp: '1',
+      schedule: async () => ({
+        stops: [
+          { id: 'A-1', name: 'Ashby', lat: 37.85, lon: -122.27 },
+          { id: 'A-2', name: 'Ashby', lat: 37.87, lon: -122.27 },
+          { id: 'B', name: 'Bay Fair', lat: 37.7, lon: -122.13 },
+          { id: 'X', name: '', lat: 1, lon: 1 },
+        ],
+      }),
+      paths: async () => null,
+    }),
+  });
+  const got = await service.handle({
+    url: 'http://localhost/api/transit/stations/bart-estimated',
+    method: 'GET',
+  });
+  assert.equal(got.status, 200);
+  assert.deepEqual((await got.json()).stations, [
+    { name: 'Ashby', lat: 37.86, lon: -122.27 },
+    { name: 'Bay Fair', lat: 37.7, lon: -122.13 },
+  ]);
+  service.close();
+});

@@ -11,6 +11,7 @@ import { coalesceProxyRequest, readResponseBytesCapped } from './httpBody.js';
 import { makeRateLimiter } from './rateLimit.js';
 import { publicTransitCatalog } from '../data/transitFeeds.js';
 import { createTransitEstimator } from './transitEstimateService.js';
+import { stationsOfSchedule } from '../data/transitEstimates.js';
 import {
   TRANSIT_ADMISSION_MAX_GLOBAL,
   TRANSIT_ADMISSION_MAX_PER_FEED,
@@ -264,38 +265,23 @@ export function createTransitService({
     }
     const { feed } = route;
     const now = Date.now();
-    if (route.route === 'paths') {
+    if (route.route === 'paths' || route.route === 'stations') {
       const packs = loadEstimatePacks
         ? await loadEstimatePacks(feed.id).catch(() => null)
         : null;
-      const raw = packs ? await packs.paths().catch(() => null) : null;
+      const read = route.route === 'paths' ? packs?.paths : packs?.schedule;
+      const raw = read ? await read().catch(() => null) : null;
       if (!raw)
-        return reply(404, JSON.stringify({ error: 'No path pack built' }), {
+        return reply(404, JSON.stringify({ error: 'No pack built' }), {
           'Content-Type': 'application/json',
           'Cache-Control': 'no-store',
         });
-      return reply(200, JSON.stringify(raw), {
+      const body =
+        route.route === 'paths' ? raw : { stations: stationsOfSchedule(raw) };
+      return reply(200, JSON.stringify(body), {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=300',
       });
-    }
-    if (route.route === 'trail') {
-      if (!admitHistory(feed.id)) {
-        return reply(
-          429,
-          JSON.stringify({ error: 'Transit history read limit reached' }),
-          {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store',
-            'Retry-After': '60',
-          },
-        );
-      }
-      return reply(
-        200,
-        JSON.stringify(history.get(feed.id, route.vehicleId, now)),
-        { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      );
     }
     // An estimated feed is worked out for this moment, not served from the
     // snapshot cache: its predictions are cached, its positions are not.

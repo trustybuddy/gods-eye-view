@@ -13,7 +13,7 @@
  */
 
 import { drawOf } from '../../render/rendererOf.js';
-import { hexColor } from '../../render/color.js';
+import { cssColor, hexColor } from '../../render/color.js';
 import { TRAIL_DRAW_ORDER } from '../../data/spriteOrder.js';
 import { fromDegrees } from '../../geo/ellipsoid.js';
 import {
@@ -25,6 +25,17 @@ import {
 /** A line's width on screen (px) and its opacity. */
 const LINE_WIDTH_PX = 3;
 const LINE_ALPHA = 0.9;
+/** A station's dot (px) and colours: white, rimmed dark. */
+const STATION_DOT_PX = 7;
+const STATION_COLOR = Object.freeze(hexColor('#FFFFFF', 0.95));
+const STATION_OUTLINE = Object.freeze(cssColor('rgba(10, 14, 20, 0.9)'));
+/** Station names are shown with the camera below this (m). */
+const STATION_NAMES_BELOW_M = 60_000;
+const STATION_OVERLAY_OPTIONS = Object.freeze({
+  cohortLimit: 80,
+  collisionCapacity: 30,
+  maxVisible: 30,
+});
 /** A pack that could not be read is asked for again after this long (ms). */
 const RETRY_MS = 5 * 60_000;
 
@@ -41,7 +52,15 @@ export function createLineMap({ state, services, parts, source }) {
   }
 
   function load(feed) {
-    const entry = { status: 'loading', map: null, set: null, spacing: 0 };
+    const entry = {
+      status: 'loading',
+      map: null,
+      set: null,
+      spacing: 0,
+      stations: [],
+      dots: null,
+      named: false,
+    };
     maps.set(feed.id, entry);
     Promise.resolve()
       .then(() => source.getPaths(feed.id))
@@ -50,6 +69,16 @@ export function createLineMap({ state, services, parts, source }) {
         entry.map = buildTransitLineMap(raw, feed.lineOf, feed.lineOrder);
         entry.status = 'ready';
         sync();
+        // The stations follow; the lines do not wait for them.
+        return typeof source.getStations === 'function'
+          ? source.getStations(feed.id).then((stations) => {
+              if (maps.get(feed.id) !== entry) return;
+              entry.stations = stations.filter(
+                (s) => Number.isFinite(s?.lat) && Number.isFinite(s?.lon),
+              );
+              sync();
+            })
+          : null;
       })
       .catch((error) => {
         if (maps.get(feed.id) !== entry) return;
@@ -92,6 +121,64 @@ export function createLineMap({ state, services, parts, source }) {
     return true;
   }
 
+  const overlayId = (feedId) => `transit-stations:${instance}:${feedId}`;
+
+  /** A feed's station dots, made once its stations are known. */
+  function showDots(feedId, entry, show) {
+    const port = draw();
+    if (!entry.dots && show && port && entry.stations.length) {
+      entry.dots = port.points({
+        id: `transit:${instance}:stations:${feedId}`,
+        blend: 'translucent',
+        pickable: false,
+      });
+      entry.dots?.set(
+        entry.stations.map((station, index) => ({
+          id: String(index),
+          pos: fromDegrees(station.lon, station.lat, 0),
+          pixelSize: STATION_DOT_PX,
+          color: STATION_COLOR,
+          outlineColor: STATION_OUTLINE,
+          outlineWidth: 1.5,
+          disableDepthTest: Infinity,
+          show: true,
+        })),
+      );
+    }
+    if (!entry.dots || entry.dots.show === show) return false;
+    entry.dots.show = show;
+    return true;
+  }
+
+  /** A feed's station names, through the shared label host. */
+  function showNames(feedId, entry, show) {
+    if (entry.named === show || (show && !entry.stations.length)) return;
+    entry.named = show;
+    services.overlays.setOverlayEntries(
+      overlayId(feedId),
+      show
+        ? entry.stations.map((station, index) => ({
+            id: `${feedId}:station:${index}`,
+            variant: 'track',
+            title: station.name,
+            details: [],
+            priority: 1,
+            collisionGroup: 'ambient-label',
+            yieldToCollisionGroup: 'ambient-card',
+            paintLane: 'ambient-track',
+            position: fromDegrees(station.lon, station.lat, 0),
+            gapPx: 8,
+            verticalOnly: true,
+            placement: 'above',
+            horizonCull: true,
+            edgeFade: 'keyhole',
+            interactive: false,
+          }))
+        : [],
+      STATION_OVERLAY_OPTIONS,
+    );
+  }
+
   /** Bring the lines in step with the active feeds and the camera. */
   function sync() {
     if (typeof source?.getPaths !== 'function') return;
@@ -103,7 +190,8 @@ export function createLineMap({ state, services, parts, source }) {
         if (!held || (held.status === 'failed' && Date.now() >= held.retryAt))
           load(feed);
       }
-    const spacing = lineMapSpacingM(parts.viewport.getCameraAltitude());
+    const altitude = parts.viewport.getCameraAltitude();
+    const spacing = lineMapSpacingM(altitude);
     for (const [feedId, entry] of maps) {
       if (entry.status !== 'ready') continue;
       const show = state._enabled && state._activeFeeds.has(feedId);
@@ -113,13 +201,19 @@ export function createLineMap({ state, services, parts, source }) {
         entry.set.show = show;
         changed = true;
       }
+      changed = showDots(feedId, entry, show) || changed;
+      showNames(feedId, entry, show && altitude < STATION_NAMES_BELOW_M);
     }
     if (changed) services.render.governorRequestRender('transit-line-map');
   }
 
   /** Remove every line: the layer is being destroyed. */
   function dispose() {
-    for (const entry of maps.values()) entry.set?.dispose();
+    for (const [feedId, entry] of maps) {
+      entry.set?.dispose();
+      entry.dots?.dispose();
+      services.overlays.clearOverlaySource?.(overlayId(feedId));
+    }
     maps.clear();
   }
 

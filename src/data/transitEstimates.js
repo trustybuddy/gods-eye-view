@@ -105,6 +105,35 @@ export function estimateVehicles(feed, model, delays, nowMs) {
 }
 
 /**
+ * A feed's stations, for its line map: one per station name, where its
+ * platforms are (a schedule pack lists each platform as a stop of its own).
+ * @param {object} rawSchedule `<feedId>.schedule.json`.
+ * @returns {{name: string, lat: number, lon: number}[]}
+ */
+export function stationsOfSchedule(rawSchedule) {
+  const byName = new Map();
+  for (const stop of Array.isArray(rawSchedule?.stops)
+    ? rawSchedule.stops
+    : []) {
+    const name = typeof stop?.name === 'string' ? stop.name.trim() : '';
+    if (!name || !Number.isFinite(stop.lat) || !Number.isFinite(stop.lon))
+      continue;
+    const held = byName.get(name) ?? { lat: 0, lon: 0, n: 0 };
+    held.lat += stop.lat;
+    held.lon += stop.lon;
+    held.n += 1;
+    byName.set(name, held);
+  }
+  return [...byName]
+    .map(([name, sum]) => ({
+      name,
+      lat: Number((sum.lat / sum.n).toFixed(6)),
+      lon: Number((sum.lon / sum.n).toFixed(6)),
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
  * The snapshot the browser reads, in the shape of a reported feed's.
  * @param {object} feed Registry entry.
  * @param {object[]} vehicles From estimateVehicles.
