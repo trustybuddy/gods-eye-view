@@ -1,9 +1,45 @@
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createTransitService } from '../../src/sources/transitService.js';
 export { fetchTransitFeed } from '../../src/sources/transitService.js';
 
+/** Where scripts/build-rail-paths.mjs writes packs when RAIL_PATHS_DIR is unset. */
+const DEFAULT_PACKS_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../.cache/rail-paths',
+);
+
+/**
+ * Read an estimated feed's packs from the build output. `stamp` changes when
+ * either file is rebuilt, so the service indexes them again only then.
+ * @param {string} dir
+ * @returns {(feedId: string) => Promise<object|null>}
+ */
+function estimatePackLoader(dir) {
+  const json = async (file) => JSON.parse(await readFile(file, 'utf8'));
+  return async (feedId) => {
+    const schedule = path.join(dir, `${feedId}.schedule.json`);
+    const paths = path.join(dir, `${feedId}.json`);
+    const scheduleInfo = await stat(schedule).catch(() => null);
+    if (!scheduleInfo) return null;
+    const pathsInfo = await stat(paths).catch(() => null);
+    return {
+      stamp: `${scheduleInfo.mtimeMs}:${scheduleInfo.size}:${pathsInfo?.mtimeMs ?? 0}`,
+      schedule: () => json(schedule),
+      paths: () => (pathsInfo ? json(paths) : null),
+    };
+  };
+}
+
 /** Connect the reusable transit request service to development and preview. */
 export function transitProxy(options = {}) {
-  const service = createTransitService(options);
+  const service = createTransitService({
+    loadEstimatePacks: estimatePackLoader(
+      options.pathsDir || process.env.RAIL_PATHS_DIR || DEFAULT_PACKS_DIR,
+    ),
+    ...options,
+  });
   function install(server) {
     server.middlewares.use('/api/transit', async (req, res) => {
       const response = await service.handle({

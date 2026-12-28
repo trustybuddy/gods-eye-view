@@ -987,6 +987,26 @@ function bay511VehicleKey(record) {
   return parsed ? `${parsed.operator}:${record.id}` : null;
 }
 
+/** BART's lines by route id: each colour runs as two routes, one a direction. */
+const BART_LINE = Object.freeze({
+  1: 'Yellow',
+  2: 'Yellow',
+  3: 'Orange',
+  4: 'Orange',
+  5: 'Green',
+  6: 'Green',
+  7: 'Red',
+  8: 'Red',
+  11: 'Blue',
+  12: 'Blue',
+  19: 'Oakland Airport',
+  20: 'Oakland Airport',
+});
+
+function bartRouteLabel(routeId) {
+  return BART_LINE[routeId] ? `${BART_LINE[routeId]} Line` : routeId;
+}
+
 function transitFeed(fields) {
   return Object.freeze({
     defaultEnabled: true,
@@ -1011,6 +1031,7 @@ function transitFeed(fields) {
  *   routeCorrections?: Readonly<Record<string, string>>,
  *   speedUnit?: 'km/h', refreshMs?: number, sourceUrl?: string,
  *   keyEnv?: string, keyParam?: string,
+ *   estimate?: 'trip-updates', staticGtfsUrl?: string,
  *   vehicleKey?: (record: object) => string|null,
  *   creditDated?: boolean,
  *   keepVehicle?: (mode: string, routeId: string|null, tripId: string|null) => boolean,
@@ -2270,6 +2291,36 @@ export const TRANSIT_FEED_REGISTRY = Object.freeze([
     routeLabel: bay511RouteLabel,
     vehicleKey: bay511VehicleKey,
   }),
+  // ESTIMATED, not reported: BART publishes no train positions, only when
+  // each train is predicted at its next stations. The server places each
+  // predicted train along BART's own track between the station it left and
+  // the one it is due at (src/data/transitEstimates.js). Needs the packs
+  // `node scripts/build-rail-paths.mjs --feed bart-estimated` writes.
+  transitFeed({
+    id: 'bart-estimated',
+    name: 'BART (estimated positions)',
+    operator: 'San Francisco Bay Area Rapid Transit District (BART)',
+    region: 'San Francisco Bay Area, CA',
+    center: { lat: 37.75, lon: -122.2 },
+    loadRadiusKm: 90,
+    url: 'https://api.bart.gov/gtfsrt/tripupdate.aspx',
+    estimate: 'trip-updates',
+    // Read by scripts/build-rail-paths.mjs, as a rail feed's are.
+    staticGtfsUrl: 'https://www.bart.gov/dev/schedules/google_transit.zip',
+    staticRouteTypes: Object.freeze([1]),
+    classify: () => ({ category: 'local', mode: 'rail' }),
+    // BART's predictions are re-read this often.
+    refreshMs: 30_000,
+    license: 'BART Developer License Agreement',
+    licenseUrl: 'https://www.bart.gov/dla',
+    attribution: 'BART (positions estimated from its predictions)',
+    terms: {
+      quote: 'permission to use, reproduce, and redistribute',
+      note: "BART Developer License Agreement (read 2026-12-27): a revocable, non-exclusive permission; no registration. BART trademarks, logo and system map may not be used with the data, so the credit is text only. BART publishes GTFS-RT trip updates and alerts and no vehicle positions: every position drawn is this app's estimate from the trip updates and BART's static GTFS, and is named as one.",
+    },
+    defaultMode: 'subway',
+    routeLabel: bartRouteLabel,
+  }),
 ]);
 
 /**
@@ -2472,6 +2523,15 @@ export function transitRouteLabel(feed, routeId) {
  * needs to gate polling and credit the source, and nothing it could misuse.
  * @returns {object[]}
  */
+/**
+ * The feeds whose positions the server estimates from a timetable and
+ * predictions. scripts/build-rail-paths.mjs builds their packs.
+ * @returns {object[]}
+ */
+export function transitEstimateFeeds() {
+  return TRANSIT_ENABLED_FEEDS.filter((feed) => feed.estimate);
+}
+
 export function publicTransitCatalog() {
   return TRANSIT_ENABLED_FEEDS.map((feed) => ({
     id: feed.id,

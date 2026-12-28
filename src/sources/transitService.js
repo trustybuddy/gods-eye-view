@@ -10,6 +10,7 @@ import { createTransitHistory } from './transitHistoryStore.js';
 import { coalesceProxyRequest, readResponseBytesCapped } from './httpBody.js';
 import { makeRateLimiter } from './rateLimit.js';
 import { publicTransitCatalog } from '../data/transitFeeds.js';
+import { createTransitEstimator } from './transitEstimateService.js';
 import {
   TRANSIT_ADMISSION_MAX_GLOBAL,
   TRANSIT_ADMISSION_MAX_PER_FEED,
@@ -106,10 +107,24 @@ export async function fetchTransitFeed(
  * re-asked once per poll for a whole session: consecutive failures push the
  * next permitted attempt out to five minutes, and one success resets it.
  *
- * @param {{fetchImpl?: typeof fetch}} [options]
+ * @param {{fetchImpl?: typeof fetch, loadEstimatePacks?: Function}} [options]
+ *   `loadEstimatePacks` reads an estimated feed's packs
+ *   (src/sources/transitEstimateService.js); without it those feeds are
+ *   unavailable.
  * @returns {{handle: (request: Request) => Promise<Response>, close: () => void}}
  */
-export function createTransitService({ fetchImpl = fetch } = {}) {
+export function createTransitService({
+  fetchImpl = fetch,
+  loadEstimatePacks = null,
+} = {}) {
+  const estimator = loadEstimatePacks
+    ? createTransitEstimator({
+        fetchFeed: (feed, signal) => fetchTransitFeed(feed, signal, fetchImpl),
+        loadPacks: loadEstimatePacks,
+      })
+    : null;
+  /** feedId -> the reason last logged, so a standing fault is logged once. */
+  const estimateFaults = new Map();
   /** @type {Map<string, {at:number, body:string, host:string}>} feedId → snapshot */
   const cache = new Map();
   const history = createTransitHistory();
@@ -266,6 +281,37 @@ export function createTransitService({ fetchImpl = fetch } = {}) {
         JSON.stringify(history.get(feed.id, route.vehicleId, now)),
         { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       );
+    }
+    // An estimated feed is worked out for this moment, not served from the
+    // snapshot cache: its predictions are cached, its positions are not.
+    if (feed.estimate) {
+      try {
+        if (!estimator) throw new Error('estimated feeds are not set up');
+        const made = await estimator.snapshot(feed, now);
+        estimateFaults.delete(feed.id);
+        return reply(200, JSON.stringify(made.snapshot), {
+          ...transitResponseHeaders('MISS', made.host, made.contactedAt),
+          'Cache-Control': 'no-store',
+        });
+      } catch (error) {
+        const reason = error?.message || String(error);
+        if (estimateFaults.get(feed.id) !== reason) {
+          estimateFaults.set(feed.id, reason);
+          console.warn(`[transit-proxy] ${feed.id} unavailable: ${reason}`);
+        }
+        return reply(
+          503,
+          JSON.stringify({
+            error: 'Transit feed unavailable',
+            feedId: feed.id,
+          }),
+          {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+            'Retry-After': '60',
+          },
+        );
+      }
     }
     const cached = cache.get(feed.id);
     const state = transitCacheState(cached, now, transitFeedTtlMs(feed));
