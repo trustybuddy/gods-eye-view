@@ -17,7 +17,19 @@
  * as on the globe.
  */
 
+import { groundPlaceOf } from '../ui/groundPlaceStore.js';
+
 const KIND = 'transit-cab';
+
+/**
+ * The roof view: Google's 3D city is built from the air and is a blur of
+ * lumps from a driver's seat, so the view opens from above the vehicle,
+ * looking a little down the street, where the blocks ahead can be told
+ * apart. R, or the button, drops to the driver's seat and back.
+ */
+const ROOF_EYE = Object.freeze({ upM: 14, forwardM: 0, pitchDeg: -9 });
+/** Moving between the two seats takes this long (ms). */
+const SEAT_CHANGE_MS = 700;
 
 /** Where the eye sits, by mode: metres above the floor and ahead of centre. */
 const EYE = Object.freeze({
@@ -117,7 +129,7 @@ function ageText(vehicle) {
  * The frame the camera is placed from, or null when the vehicle has gone.
  * @param {object|null} vehicle A Transit layer snapshot.
  */
-export function cabViewFrame(vehicle, heldHeading = null) {
+export function cabViewFrame(vehicle, heldHeading = null, roof = 0) {
   if (!vehicle?.position) return null;
   const motion = vehicle.motion ?? {};
   // The way it is travelling as drawn, which follows its street; a vehicle
@@ -144,10 +156,11 @@ export function cabViewFrame(vehicle, heldHeading = null) {
     // The layer already moves the vehicle smoothly between reports; the
     // camera sits on it and does not run ahead on its own.
     anchor: 'exact',
+    // `roof` runs from 0, the driver's seat, to 1, the roof view.
     eye: {
-      upM: eye.upM,
-      forwardM: eye.forwardM,
-      pitchDeg: 0,
+      upM: eye.upM + (ROOF_EYE.upM - eye.upM) * roof,
+      forwardM: eye.forwardM + (ROOF_EYE.forwardM - eye.forwardM) * roof,
+      pitchDeg: ROOF_EYE.pitchDeg * roof || 0,
       minClearanceM: 1.5,
     },
   };
@@ -165,6 +178,15 @@ export function cabViewHud(vehicle) {
   const readouts = [];
   if (vehicle.routeLabel)
     readouts.push({ id: 'route', label: 'Route', value: vehicle.routeLabel });
+  // The street it is on, as the briefing's place line last read it.
+  const place = groundPlaceOf(vehicle.key);
+  if (place?.road || place?.neighbourhood)
+    readouts.push({
+      id: 'street',
+      label: 'On',
+      value: place.road || place.neighbourhood,
+      detail: place.road ? place.neighbourhood || '' : '',
+    });
   // An estimated train's label is where it is bound.
   if (guess && vehicle.label)
     readouts.push({
@@ -230,6 +252,67 @@ export function createTransitCabView(transitLayer, { trafficLayer } = {}) {
   const layer = () => read(transitLayer);
   /** The way the held vehicle last faced while it was moving. */
   let heldHeading = null;
+  /** The seat: the roof view (true) or the driver's, and when it changed. */
+  let onRoof = true;
+  let seatChangedAt = -Infinity;
+  let seatControls = null;
+  /** 0 at the driver's seat, 1 on the roof, eased while changing. */
+  const roofNow = () => {
+    const t = Math.min(1, (performance.now() - seatChangedAt) / SEAT_CHANGE_MS);
+    const eased = t * t * (3 - 2 * t);
+    return onRoof ? eased : 1 - eased;
+  };
+  const changeSeat = () => {
+    onRoof = !onRoof;
+    seatChangedAt = performance.now();
+    if (seatControls) seatControls.label(onRoof);
+  };
+  /** R and a button change seats while a vehicle is ridden. */
+  const showSeatControls = () => {
+    const doc = globalThis.document;
+    if (!doc?.body || seatControls) return;
+    const onKey = (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat)
+        return;
+      if (event.target?.matches?.('select, input, textarea')) return;
+      if (event.key.toLowerCase() !== 'r') return;
+      event.preventDefault();
+      changeSeat();
+    };
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.id = 'cab-view-seat';
+    button.style.cssText =
+      // Beside the Cockpit's own Reset and Exit buttons, clear of the HUD.
+      'position:fixed;left:calc(50% + 96px);bottom:46px;z-index:60;' +
+      'padding:8px 14px;white-space:nowrap;' +
+      'border-radius:999px;border:1px solid rgba(120,220,255,.45);' +
+      'background:rgba(8,14,20,.82);color:#cfefff;cursor:pointer;' +
+      'font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+      'letter-spacing:.14em;text-transform:uppercase';
+    const label = (roof) => {
+      button.textContent = roof ? 'Driver seat (R)' : 'Roof view (R)';
+      button.setAttribute(
+        'aria-label',
+        roof ? 'Move to the driver seat' : 'Move to the roof view',
+      );
+    };
+    label(onRoof);
+    button.addEventListener('click', changeSeat);
+    doc.addEventListener('keydown', onKey, true);
+    doc.body.appendChild(button);
+    seatControls = {
+      label,
+      remove() {
+        doc.removeEventListener('keydown', onKey, true);
+        button.remove();
+      },
+    };
+  };
+  const hideSeatControls = () => {
+    seatControls?.remove();
+    seatControls = null;
+  };
   /** Keep the simulated cars away from the cab, or let them back (null). */
   const quiet = (frame) => {
     try {
@@ -279,11 +362,18 @@ export function createTransitCabView(transitLayer, { trafficLayer } = {}) {
     },
     hold(id) {
       heldHeading = null;
-      return layer()?.setCockpitSubject?.(id) === true;
+      const held = layer()?.setCockpitSubject?.(id) === true;
+      if (held) {
+        // Every ride starts from the roof view.
+        onRoof = true;
+        seatChangedAt = -Infinity;
+        showSeatControls();
+      }
+      return held;
     },
     read() {
       const vehicle = layer()?.getCockpitSubject?.() ?? null;
-      const frame = cabViewFrame(vehicle, heldHeading);
+      const frame = cabViewFrame(vehicle, heldHeading, roofNow());
       if (frame && enRoute(vehicle) && Number.isFinite(frame.headingDeg))
         heldHeading = frame.headingDeg;
       quiet(frame);
@@ -293,6 +383,7 @@ export function createTransitCabView(transitLayer, { trafficLayer } = {}) {
       return cabViewHud(layer()?.getCockpitSubject?.() ?? null);
     },
     release(id) {
+      hideSeatControls();
       quiet(null);
       heldHeading = null;
       const transit = layer();

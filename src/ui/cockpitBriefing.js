@@ -21,6 +21,7 @@ import {
 } from '../data/regionalNewsWindow.js';
 import { worldClock } from '../time/worldClock.js';
 import { nearestCity } from '../data/wikidataCities.js';
+import { setGroundPlace } from './groundPlaceStore.js';
 
 const NEWS_ROWS = 4;
 
@@ -223,6 +224,13 @@ function groundPlaceLabel(controller) {
 function publishGroundPlace(controller) {
   const label = groundPlaceLabel(controller);
   controller.groundPlace = label || null;
+  // The subject's own display reads it from here (groundPlaceStore.js).
+  const id = controller.lastSubjectInfo?.id;
+  setGroundPlace(
+    typeof id === 'string'
+      ? { id, ...(controller.groundStreet ?? {}), city: controller.groundCity }
+      : null,
+  );
   if (!label) return;
   controller.brief.local.place = label;
   if (controller.brief.pageId === 'local')
@@ -320,6 +328,7 @@ function refreshGroundStreet(controller, info) {
  */
 export function refreshGroundPlace(info) {
   if (info?.generic !== true) {
+    setGroundPlace(null);
     this.groundPlace = null;
     this.groundCity = null;
     this.groundStreet = null;

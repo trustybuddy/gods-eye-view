@@ -6,7 +6,8 @@ import {
   cockpitSubjectHudView,
   cockpitSubjectProviders,
 } from '../cockpitSubjectProviders.js';
-import { createTransitCabView } from './transitCabView.js';
+import { setGroundPlace } from '../ui/groundPlaceStore.js';
+import { cabViewFrame, createTransitCabView } from './transitCabView.js';
 
 const bus = (more = {}) => ({
   key: 'feed:SF:8012',
@@ -74,7 +75,8 @@ test('the selected vehicle can be entered, held, read and let go', () => {
   assert.equal(frame.headingDeg, 90);
   assert.equal(frame.heightM, 12);
   assert.equal(frame.anchor, 'exact');
-  assert.ok(frame.eye.upM > 1 && frame.eye.upM < 4);
+  // A ride starts from the roof view, looking a little down the street.
+  assert.ok(frame.eye.upM > 10 && frame.eye.pitchDeg < 0);
   provider.release(candidate.id, { restore: true });
   assert.equal(held(), null);
   // Releasing again, or something it never held, changes nothing.
@@ -163,4 +165,34 @@ test('a stopped vehicle keeps the way it was facing, and reads zero', () => {
   assert.equal(zones.at(-1).radiusM, 250);
   provider.release(vehicle.key, { restore: true });
   assert.equal(zones.at(-1), null);
+});
+
+test('the driver seat is at driver height, level with the street', () => {
+  const frame = cabViewFrame(bus(), null, 0);
+  assert.ok(frame.eye.upM > 1 && frame.eye.upM < 4);
+  assert.equal(frame.eye.pitchDeg, 0);
+});
+
+test('the display names the street the briefing found for this vehicle', () => {
+  const { provider } = fixture();
+  provider.hold('feed:SF:8012');
+  setGroundPlace({
+    id: 'feed:SF:8012',
+    road: 'McAllister Street',
+    neighbourhood: 'Civic Center',
+  });
+  const on = cockpitSubjectHudView(provider.hud()).readouts.find(
+    (row) => row.id === 'street',
+  );
+  assert.equal(on.value, 'McAllister Street');
+  assert.equal(on.detail, 'Civic Center');
+  // Another vehicle's street is not this one's.
+  setGroundPlace({ id: 'other', road: 'Elsewhere' });
+  assert.equal(
+    cockpitSubjectHudView(provider.hud()).readouts.some(
+      (row) => row.id === 'street',
+    ),
+    false,
+  );
+  setGroundPlace(null);
 });
