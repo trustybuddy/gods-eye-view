@@ -244,6 +244,108 @@ export function createNominatimSearchProvider({
   };
 }
 
+/** Reverse lookups are asked for the corner of a grid this fine (degrees, ~200 m). */
+const NOMINATIM_REVERSE_GRID_DEG = 0.002;
+
+/**
+ * Construct the reverse lookup: the street and neighbourhood at a point, for
+ * a first-person view's place line. It goes through the same gate as search
+ * (pacing, daily cap, the configured endpoint only) and the same cache: a
+ * point is snapped to a ~200 m grid first, so a vehicle on its usual streets
+ * is answered from the cache (30 days) and asks upstream only for a cell it
+ * has not been in. The endpoint is the configured search endpoint's sibling
+ * (`.../search` → `.../reverse`); any other shape of URL has no reverse.
+ */
+export function createNominatimReverseProvider({
+  gate = () => sharedNominatimGate(),
+  cache = createNominatimCache(),
+} = {}) {
+  const inFlight = new Map();
+  const currentGate = () => (typeof gate === 'function' ? gate() : gate);
+  const snap = (value) =>
+    (
+      Math.round(value / NOMINATIM_REVERSE_GRID_DEG) *
+      NOMINATIM_REVERSE_GRID_DEG
+    ).toFixed(3);
+  const clean = (value) =>
+    String(value || '')
+      .replace(/[\x00-\x1f\x7f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
+
+  return async function fetchNominatimReverse(
+    latitude,
+    longitude,
+    { signal, language = null } = {},
+  ) {
+    const lang = normalizeLocale(language);
+    const params = new URLSearchParams({
+      format: 'jsonv2',
+      lat: snap(latitude),
+      lon: snap(longitude),
+      // Street level: the road, and the neighbourhood it is in.
+      zoom: '17',
+      addressdetails: '1',
+      'accept-language':
+        ACCEPT_LANGUAGE[lang] || (lang && lang !== 'en' ? `${lang},en` : 'en'),
+    });
+    const gateNow = currentGate();
+    const cacheKey = requestKey(gateNow, 'reverse', params);
+    const cached = await cache.get(cacheKey);
+    if (cached) return { ...cached.payload, cached: true };
+    return await subscribeSharedRequest(
+      inFlight,
+      cacheKey,
+      signal,
+      async (sharedSignal) => {
+        // Checked before the gate takes a slot for it: a URL builder that
+        // threw would leave the slot taken.
+        const configured = gateNow.settings?.()?.endpoint;
+        if (configured && !/\/search\/?$/.test(configured)) throw malformed();
+        const row = await gateNow.requestJson(
+          (endpoint) =>
+            `${endpoint.replace(/\/search\/?$/, '/reverse')}?${params}`,
+          { signal: sharedSignal },
+        );
+        if (!row || typeof row !== 'object' || Array.isArray(row))
+          throw malformed();
+        // Nominatim answers open water and the like with `{error: ...}`.
+        const address =
+          !row.error && row.address && typeof row.address === 'object'
+            ? row.address
+            : null;
+        const place = address
+          ? {
+              road: clean(address.road || address.pedestrian),
+              neighbourhood: clean(
+                address.neighbourhood ||
+                  address.quarter ||
+                  address.suburb ||
+                  address.city_district,
+              ),
+              city: clean(
+                address.city || address.town || address.village || '',
+              ),
+            }
+          : null;
+        const found = Boolean(place && (place.road || place.neighbourhood));
+        const payload = found
+          ? { status: 'OK', place }
+          : { status: 'ZERO_RESULTS', place: null };
+        await cache.set(
+          cacheKey,
+          payload,
+          found
+            ? NOMINATIM_CACHE_TTL_MS.place
+            : NOMINATIM_CACHE_TTL_MS.notFound,
+        );
+        return payload;
+      },
+    );
+  };
+}
+
 /**
  * Construct the outline lookup: one guarded search with polygons for one
  * explicit ask, accepting only results whose class suits the ask kind.
@@ -377,6 +479,7 @@ function sendFailure(res, error, what) {
 export function geocodeProxy({
   search,
   outline,
+  reverse,
   storageDir = null,
   gate = null,
 } = {}) {
@@ -397,11 +500,16 @@ export function geocodeProxy({
       gate: currentGate,
       cache: diskCache,
     });
+    reverse ||= createNominatimReverseProvider({
+      gate: currentGate,
+      cache: diskCache,
+    });
   }
   search ||= gate
     ? createNominatimSearchProvider({ gate })
     : fetchNominatimSearch;
   outline ||= createNominatimOutlineProvider({ gate: currentGate });
+  reverse ||= createNominatimReverseProvider({ gate: currentGate });
 
   const searchLimiter = makeRateLimiter({
     windowMs: 60_000,
@@ -480,6 +588,47 @@ export function geocodeProxy({
     }
   }
 
+  // A ridden vehicle asks as it moves: about one a block at most.
+  const reverseLimiter = makeRateLimiter({
+    windowMs: 60_000,
+    max: 20,
+    globalMax: 40,
+  });
+
+  async function handleReverse(req, res, url) {
+    const signal = admit(req, res, reverseLimiter);
+    if (!signal) return;
+    const latitude = coordinateParam(url.searchParams.get('lat'));
+    const longitude = coordinateParam(url.searchParams.get('lon'));
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180
+    ) {
+      sendJson(res, 400, { error: 'A latitude and a longitude are required' });
+      return;
+    }
+    try {
+      const payload = await reverse(latitude, longitude, {
+        signal,
+        language: url.searchParams.get('lang'),
+      });
+      sendJson(
+        res,
+        200,
+        { status: payload.status, place: payload.place || null },
+        {
+          'Cache-Control': payload.cached
+            ? 'private, max-age=3600'
+            : 'no-store',
+        },
+      );
+    } catch (error) {
+      sendFailure(res, error, 'Reverse lookup');
+    }
+  }
+
   async function handleSearch(req, res, url) {
     const signal = admit(req, res, searchLimiter);
     if (!signal) return;
@@ -518,6 +667,7 @@ export function geocodeProxy({
           configured: Boolean(currentGate().settings()?.endpoint),
         });
       if (url.pathname === '/outline') return handleOutline(req, res, url);
+      if (url.pathname === '/reverse') return handleReverse(req, res, url);
       if (url.pathname === '/' || url.pathname === '')
         return handleSearch(req, res, url);
       if (typeof next === 'function') return next();

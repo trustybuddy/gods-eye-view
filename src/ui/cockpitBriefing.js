@@ -76,7 +76,7 @@ export function showBriefPage(index, { manual = false } = {}) {
           ? t(page.sourceKey)
           : // A ground subject's place is a city from the bundled list.
             page.id === 'local' && this.groundPlace
-            ? 'WIKIDATA · OPEN-METEO · UTC'
+            ? groundPlaceSource(this)
             : page.source,
   });
   this.publishBriefView();
@@ -185,11 +185,16 @@ function localCoordinates(info) {
     return t('POSITION UNAVAILABLE');
   const lat = formatCockpitCoordinate(info.latitude, 'N', 'S');
   const lon = formatCockpitCoordinate(info.longitude, 'E', 'W');
-  return `${lat} · ${lon}`;
+  // A ground subject on a named street: its city leads the small line.
+  const city =
+    info.generic === true && this?.groundStreet && this.groundCity
+      ? `${this.groundCity.toUpperCase()} · `
+      : '';
+  return `${city}${lat} · ${lon}`;
 }
 
 export function updateLocalPosition(info) {
-  const coordinates = localCoordinates(info);
+  const coordinates = localCoordinates.call(this, info);
   if (coordinates === this.brief.local.coordinates) return;
   this.brief.local.coordinates = coordinates;
   this.publishBriefView();
@@ -197,22 +202,137 @@ export function updateLocalPosition(info) {
 
 /** A ridden ground subject's city is looked up again past this far (deg). */
 const GROUND_PLACE_CELL_DEG = 0.02;
+/** ...and its street once it has moved this far (m), no sooner than this (ms). */
+const GROUND_STREET_MOVE_M = 250;
+const GROUND_STREET_MIN_INTERVAL_MS = 15_000;
+/** A server with no street lookup is not asked again for this long (ms). */
+const GROUND_STREET_RETRY_MS = 10 * 60_000;
+
+/** The Local Info place line: the street and neighbourhood, else the city. */
+function groundPlaceLabel(controller) {
+  const street = controller.groundStreet;
+  const parts = street
+    ? [street.neighbourhood, street.road].filter(Boolean)
+    : [];
+  return (parts.length ? parts.join(' · ') : controller.groundCity || '')
+    .toUpperCase()
+    .slice(0, 64);
+}
+
+/** Show the place line again, and credit where it came from. */
+function publishGroundPlace(controller) {
+  const label = groundPlaceLabel(controller);
+  controller.groundPlace = label || null;
+  if (!label) return;
+  controller.brief.local.place = label;
+  if (controller.brief.pageId === 'local')
+    controller.brief.source = groundPlaceSource(controller);
+  if (controller.lastSubjectInfo)
+    controller.brief.local.coordinates = localCoordinates.call(
+      controller,
+      controller.lastSubjectInfo,
+    );
+  controller.publishBriefView();
+}
+
+/** The Local Info footer for a ground subject's place. */
+function groundPlaceSource(controller) {
+  return controller.groundStreet
+    ? '© OPENSTREETMAP · OPEN-METEO · UTC'
+    : 'WIKIDATA · OPEN-METEO · UTC';
+}
 
 /**
- * The city a ground-level subject is in (a provider's: a bus, a tram, a
+ * The street and neighbourhood a ground subject is on, from the app's own
+ * OpenStreetMap lookup (`/api/geocode/reverse`), when the server has one
+ * configured. Asked again only once the subject has moved a block or two; the
+ * server answers a street it has seen before from its cache.
+ */
+function refreshGroundStreet(controller, info) {
+  const now = Date.now();
+  if (controller.groundStreetPending) return;
+  if (now < (controller.groundStreetRetryAt ?? 0)) return;
+  const anchor = controller.groundStreetAnchor;
+  if (anchor && anchor.id === info.id) {
+    const metres =
+      111_320 *
+      Math.hypot(
+        info.latitude - anchor.latitude,
+        (info.longitude - anchor.longitude) *
+          Math.cos((info.latitude * Math.PI) / 180),
+      );
+    if (
+      metres < GROUND_STREET_MOVE_M ||
+      now - anchor.at < GROUND_STREET_MIN_INTERVAL_MS
+    )
+      return;
+  }
+  const asked = {
+    id: info.id,
+    latitude: info.latitude,
+    longitude: info.longitude,
+    at: now,
+  };
+  controller.groundStreetAnchor = asked;
+  controller.groundStreetPending = true;
+  const params = new URLSearchParams({
+    lat: info.latitude.toFixed(5),
+    lon: info.longitude.toFixed(5),
+    lang: getLocale(),
+  });
+  fetch(`/api/geocode/reverse?${params}`, {
+    headers: { Accept: 'application/json' },
+  })
+    .then((response) => {
+      // No lookup configured, or its daily allowance is spent: the city
+      // stands, and it is not asked again for a while.
+      if (!response.ok) {
+        controller.groundStreetRetryAt = Date.now() + GROUND_STREET_RETRY_MS;
+        return null;
+      }
+      return response.json();
+    })
+    .then((body) => {
+      if (controller.destroyed || controller.groundStreetAnchor !== asked)
+        return;
+      if (!body) return;
+      // Open water, or nothing mapped: keep the street it was last on.
+      if (body.place) controller.groundStreet = body.place;
+      publishGroundPlace(controller);
+    })
+    .catch(() => {
+      controller.groundStreetRetryAt = Date.now() + GROUND_STREET_RETRY_MS;
+    })
+    .finally(() => {
+      controller.groundStreetPending = false;
+    });
+}
+
+/**
+ * The place a ground-level subject is in (a provider's: a bus, a tram, a
  * train), for the Local Info page. The regional brief names the physical
  * region a point is in, which suits an aircraft and says "Coast Ranges" of a
- * street in San Francisco; the bundled city list (the HUD's own) names the
- * city, offline. Asked once per small cell the subject is in; null for an
- * aircraft, a satellite or a vessel, which keep the brief's region.
+ * street in San Francisco. Here the city comes from the bundled city list
+ * (the HUD's own, offline) and, where the server offers it, the street and
+ * neighbourhood from OpenStreetMap. Null for an aircraft, a satellite or a
+ * vessel, which keep the brief's region.
  * @param {object} info The ridden subject.
  */
 export function refreshGroundPlace(info) {
   if (info?.generic !== true) {
     this.groundPlace = null;
+    this.groundCity = null;
+    this.groundStreet = null;
     this.groundPlaceCell = null;
+    this.groundStreetAnchor = null;
     return;
   }
+  if (this.groundStreetAnchor && this.groundStreetAnchor.id !== info.id) {
+    // Another vehicle: its street is not this one's.
+    this.groundStreet = null;
+    this.groundStreetAnchor = null;
+  }
+  refreshGroundStreet(this, info);
   const cell = `${info.id}:${Math.round(info.latitude / GROUND_PLACE_CELL_DEG)}:${Math.round(info.longitude / GROUND_PLACE_CELL_DEG)}`;
   if (cell === this.groundPlaceCell) return;
   this.groundPlaceCell = cell;
@@ -220,18 +340,10 @@ export function refreshGroundPlace(info) {
     .then(() => nearestCity(info.latitude, info.longitude))
     .then((city) => {
       if (this.destroyed || this.groundPlaceCell !== cell) return;
-      const label = city?.name
-        ? [city.name, city.country].filter(Boolean).join(', ').toUpperCase()
+      this.groundCity = city?.name
+        ? [city.name, city.country].filter(Boolean).join(', ')
         : null;
-      if (label === this.groundPlace) return;
-      this.groundPlace = label;
-      if (label) {
-        this.brief.local.place = label;
-        // The footer credits where the name came from.
-        if (this.brief.pageId === 'local')
-          this.brief.source = 'WIKIDATA · OPEN-METEO · UTC';
-        this.publishBriefView();
-      }
+      publishGroundPlace(this);
     })
     .catch(() => {
       // The city list did not load: the brief's region stands.
@@ -449,7 +561,7 @@ export function renderRegionalBriefStatus(status, info) {
   // A ground subject's city, once known, stands in for the region.
   if (info?.generic === true && this.groundPlace)
     local.place = this.groundPlace;
-  local.coordinates = localCoordinates(info);
+  local.coordinates = localCoordinates.call(this, info);
   this.publishBriefView();
 }
 
@@ -490,7 +602,7 @@ export function renderRegionalBrief(payload, info) {
       info?.generic === true && this.groundPlace
         ? this.groundPlace
         : placeLabel.toUpperCase(),
-    coordinates: localCoordinates(info),
+    coordinates: localCoordinates.call(this, info),
     temperature: Number.isFinite(weather?.temperatureC)
       ? `${Math.round(weather.temperatureC)}°C`
       : '—',
