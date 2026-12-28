@@ -12,6 +12,7 @@ import { makeRateLimiter } from './rateLimit.js';
 import { publicTransitCatalog } from '../data/transitFeeds.js';
 import { createTransitEstimator } from './transitEstimateService.js';
 import { stationsOfSchedule } from '../data/transitEstimates.js';
+import { createRoadPaths } from '../data/transitRoadPaths.js';
 import {
   TRANSIT_ADMISSION_MAX_GLOBAL,
   TRANSIT_ADMISSION_MAX_PER_FEED,
@@ -124,6 +125,32 @@ export function createTransitService({
         loadPacks: loadEstimatePacks,
       })
     : null;
+  /** feedId → {stamp, roads}: a feed's street paths, read when first needed. */
+  const roadPaths = new Map();
+
+  /**
+   * A feed's street paths (src/data/transitRoadPaths.js), or null without a
+   * pack: its vehicles then move in straight lines, as every feed's did.
+   */
+  async function roadsFor(feed) {
+    if (!feed.roadPaths || !loadEstimatePacks) return null;
+    try {
+      const packs = await loadEstimatePacks(feed.id);
+      if (!packs) return null;
+      const held = roadPaths.get(feed.id);
+      if (held && held.stamp === packs.stamp) return held.roads;
+      const raw = await packs.paths();
+      const roads = raw ? createRoadPaths(raw) : null;
+      roadPaths.set(feed.id, { stamp: packs.stamp, roads });
+      return roads;
+    } catch (error) {
+      console.warn(
+        `[transit-proxy] ${feed.id} street paths unavailable: ${error?.message || error}`,
+      );
+      return null;
+    }
+  }
+
   /** feedId -> the reason last logged, so a standing fault is logged once. */
   const estimateFaults = new Map();
   /** @type {Map<string, {at:number, body:string, host:string}>} feedId → snapshot */
@@ -207,6 +234,9 @@ export function createTransitService({
         TRANSIT_PROXY_MAX_BODY_BYTES,
       );
       const snapshot = buildTransitSnapshot(feed, bytes, now);
+      // The street each vehicle took since its last report, where known.
+      const roads = await roadsFor(feed);
+      if (roads) snapshot.vehicles = roads.annotate(snapshot.vehicles);
       if (closed) throw new Error('Transit provider closed');
       history.ingest(feed, snapshot.vehicles, Date.now());
       const entry = {

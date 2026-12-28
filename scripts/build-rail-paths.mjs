@@ -140,7 +140,7 @@ import {
   railFeedNeedsSchedulePack,
 } from '../src/data/railFeeds.js';
 import { RAIL_PATH_PACK_MAX_BYTES } from '../src/data/railProxy.js';
-import { transitEstimateFeeds } from '../src/data/transitFeeds.js';
+import { transitPackFeeds } from '../src/data/transitFeeds.js';
 import { decodeRing, polygonsContain } from '../src/data/adminBoundaries.js';
 import {
   RAIL_PATH_PACK_VERSION,
@@ -2218,7 +2218,7 @@ async function main() {
 async function buildFeeds(args) {
   const wanted = (feed) => args.all || args.feeds.includes(feed.id);
   // The Transit layer's estimated feeds are built here too: same packs.
-  const enabled = [...railEnabledFeeds(), ...transitEstimateFeeds()];
+  const enabled = [...railEnabledFeeds(), ...transitPackFeeds()];
   const feeds = enabled.filter((feed) => feed.staticGtfsUrl && wanted(feed));
   for (const id of args.feeds)
     if (!feeds.some((feed) => feed.id === id))

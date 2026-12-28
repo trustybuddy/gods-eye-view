@@ -22,11 +22,13 @@ function estimatePackLoader(dir) {
     const schedule = path.join(dir, `${feedId}.schedule.json`);
     const paths = path.join(dir, `${feedId}.json`);
     const scheduleInfo = await stat(schedule).catch(() => null);
-    if (!scheduleInfo) return null;
     const pathsInfo = await stat(paths).catch(() => null);
+    // An estimated feed has both; a feed that only follows its streets has
+    // the path pack alone.
+    if (!scheduleInfo && !pathsInfo) return null;
     return {
-      stamp: `${scheduleInfo.mtimeMs}:${scheduleInfo.size}:${pathsInfo?.mtimeMs ?? 0}`,
-      schedule: () => json(schedule),
+      stamp: `${scheduleInfo?.mtimeMs ?? 0}:${scheduleInfo?.size ?? 0}:${pathsInfo?.mtimeMs ?? 0}`,
+      schedule: () => (scheduleInfo ? json(schedule) : null),
       paths: () => (pathsInfo ? json(paths) : null),
     };
   };

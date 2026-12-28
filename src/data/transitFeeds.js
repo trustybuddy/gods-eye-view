@@ -2307,6 +2307,14 @@ export const TRANSIT_FEED_REGISTRY = Object.freeze([
     routeMode: bay511RouteMode,
     routeLabel: bay511RouteLabel,
     vehicleKey: bay511VehicleKey,
+    // Street paths, so a vehicle moves along its route between two reports
+    // (src/data/transitRoadPaths.js). Built by scripts/build-rail-paths.mjs
+    // from the regional GTFS, which needs the token: the build reads a zip
+    // scripts/refresh-bay511-paths.sh downloads (--local-gtfs).
+    roadPaths: true,
+    staticGtfsUrl: 'https://api.511.org/transit/datafeeds?operator_id=RG',
+    staticRouteTypes: Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 11, 12]),
+    classify: () => ({ category: 'local', mode: 'rail' }),
   }),
   // ESTIMATED, not reported: BART publishes no train positions, only when
   // each train is predicted at its next stations. The server places each
@@ -2564,6 +2572,17 @@ export function transitRouteColor(feed, routeId) {
  */
 export function transitEstimateFeeds() {
   return TRANSIT_ENABLED_FEEDS.filter((feed) => feed.estimate);
+}
+
+/**
+ * The feeds scripts/build-rail-paths.mjs builds packs for: the estimated
+ * ones, and those whose vehicles follow their route's street path.
+ * @returns {object[]}
+ */
+export function transitPackFeeds() {
+  return TRANSIT_ENABLED_FEEDS.filter(
+    (feed) => feed.staticGtfsUrl && (feed.estimate || feed.roadPaths),
+  );
 }
 
 export function publicTransitCatalog() {

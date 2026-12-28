@@ -141,6 +141,43 @@ export function createIngestion({ state, services, parts, source }) {
     return removed;
   }
 
+  /**
+   * The street a vehicle took since its last report, when the server knows it
+   * (`via`, src/data/transitRoadPaths.js): its points go into the track ahead
+   * of the new report, so playback follows the street. Only when they start
+   * from the very report this track ends with; otherwise the vehicle moves
+   * straight to its new report, as it does without them.
+   */
+  function playVia(entry, record, fix, observation) {
+    if (!Array.isArray(record.via) || !record.via.length) return;
+    const fixes = entry.fixes;
+    const last = fixes[fixes.length - 1];
+    if (!last || !Number.isFinite(record.viaFrom)) return;
+    if (Math.abs(last.t - record.viaFrom * 1000) > 1) return;
+    for (const point of record.via) {
+      if (!Array.isArray(point)) return;
+      const [lat, lon, timeS] = point;
+      const t = timeS * 1000;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (!(t > last.t && t < fix.t)) return;
+      const step = recordFix(
+        entry,
+        { t, lat, lon, bearingDeg: NaN, flags: fix.flags },
+        // Not a report: it must not count towards the feed's cadence.
+        { ...observation, replayed: true },
+      );
+      if (!step.accepted) return;
+      const height = parts.height.requestHeight(
+        lat,
+        lon,
+        null,
+        TERRAIN_NEED.MARKER,
+      );
+      if (height.height !== null)
+        attachFloorToPlace(entry, { lat, lon }, height.height);
+    }
+  }
+
   function applySnapshot(feed, snapshot, { stale, contactedAt = null }) {
     const now = Date.now();
     // When the OPERATOR produced these positions, not when we received the
@@ -233,6 +270,7 @@ export function createIngestion({ state, services, parts, source }) {
       };
       let entry = state._vehicles.get(key);
       if (entry) {
+        playVia(entry, record, fix, observation);
         const heard = recordFix(entry, fix, observation);
         if (!heard.accepted) {
           entry.pollSeq = pollSeq;

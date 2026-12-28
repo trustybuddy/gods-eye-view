@@ -51,14 +51,13 @@ export function createTransitEstimator({ fetchFeed, loadPacks }) {
   const predictions = new Map();
 
   async function modelFor(feed) {
+    const noTimetable = `no timetable built: run node scripts/build-rail-paths.mjs --feed ${feed.id}`;
     const packs = await loadPacks(feed.id);
-    if (!packs)
-      throw new Error(
-        `no timetable built: run node scripts/build-rail-paths.mjs --feed ${feed.id}`,
-      );
+    if (!packs) throw new Error(noTimetable);
     const held = models.get(feed.id);
     if (held && held.stamp === packs.stamp) return held;
     const rawSchedule = await packs.schedule();
+    if (!rawSchedule) throw new Error(noTimetable);
     const entry = {
       stamp: packs.stamp,
       model: createEstimateModel(rawSchedule, await packs.paths()),

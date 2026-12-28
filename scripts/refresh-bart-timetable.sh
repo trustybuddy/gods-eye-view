@@ -31,3 +31,6 @@ fi
 [ -f "$current" ] || cp "$next" "$current"
 node scripts/build-rail-paths.mjs --feed bart-estimated --days 14 --force \
   --local-gtfs "bart-estimated=$current"
+
+# The street paths of the 511 feed are kept fresh by the same nightly run.
+sh scripts/refresh-bay511-paths.sh || echo "[bay511] street paths not rebuilt"
